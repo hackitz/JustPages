@@ -1,0 +1,120 @@
+"""JustPages - logic tests.
+
+Plain Python, no pytest, no Qt windows. It imports main.py, which pulls in
+PySide6 and PyMuPDF (a second or two) but creates no QApplication and opens no
+window, and it never touches license.json, settings.json or the registry: the
+one licence test replaces load_license() in memory.
+
+    python test_logic.py
+
+Prints a line per case and exits 1 if anything failed, so it can gate a build.
+Add a case here whenever a bug turns out to live in a plain function - that is
+the kind this file is for.
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import main  # noqa: E402
+
+_fails = []
+
+
+def check(name, got, want):
+    ok = got == want
+    print("%-4s %-46s %r" % ("ok" if ok else "FAIL", name, got)
+          + ("" if ok else "   expected %r" % (want,)))
+    if not ok:
+        _fails.append(name)
+
+
+# --- selected-text recognisers (right-click Call / email / Maps) -------------
+# A selection only counts when it is ONLY that thing; a line of an invoice that
+# happens to contain digits must not offer to dial.
+for raw, want in [
+    ("905-555-1234", "9055551234"),
+    ("(905) 555-1234", "9055551234"),
+    ("+1 905 555 1234", "+19055551234"),
+    ("9055551234", "9055551234"),
+    ("INVOICE # 1561", None),
+    ("2,013.00", None),
+    ("30/09/2026", None),
+    ("736330317rt0001", None),
+    ("2 CHERRYWOOD AVE GRIMSBY, ON CA L3M2N1", None),
+]:
+    check("phone %r" % raw, main._phone_number(raw), want)
+
+for raw, want in [
+    ("kev@jnjrenovations.ca", "kev@jnjrenovations.ca"),
+    ("  kev@jnjrenovations.ca  ", "kev@jnjrenovations.ca"),
+    ("email kev@jnjrenovations.ca today", None),
+    ("not-an-email", None),
+]:
+    check("email %r" % raw, main._email_address(raw), want)
+
+# --- page ranges (export dialogs) -------------------------------------------
+check("range '1-3,5'", main.parse_page_range("1-3,5", 10), [0, 1, 2, 4])
+check("range '3-1' reversed", main.parse_page_range("3-1", 10), [0, 1, 2])
+check("range clamps past the end", main.parse_page_range("8-99", 10), [7, 8, 9])
+check("range drops duplicates", main.parse_page_range("2,2,2", 10), [1])
+check("range junk", main.parse_page_range("abc", 10), [])
+check("range empty", main.parse_page_range("", 10), [])
+check("range zero/negative", main.parse_page_range("0,-4", 10), [])
+
+# --- export file names ------------------------------------------------------
+check("one page keeps its name", main._numbered_paths("report.png", 1),
+      ["report.png"])
+check("many pages are numbered", main._numbered_paths("report.png", 3),
+      ["report_page1.png", "report_page2.png", "report_page3.png"])
+check("numbering pads to width", main._numbered_paths("r.png", 10)[0],
+      "r_page01.png")
+
+# --- maps provider ----------------------------------------------------------
+check("maps default", main.maps_provider("google")[1], "Google Maps")
+check("maps bing", main.maps_provider("bing")[1], "Bing Maps")
+check("maps unknown key falls back", main.maps_provider("nonsense")[1],
+      "Google Maps")
+
+# --- licence record signing -------------------------------------------------
+# The signature is obfuscation, not security, but it must still refuse a record
+# somebody hand-edited to fake an activation date.
+rec = {"valid": True, "activated": 1760000000, "email": "a@b.c"}
+sig = main._sign(rec)
+check("signing is deterministic", main._sign(dict(rec)), sig)
+check("signing ignores any existing sig",
+      main._sign(dict(rec, sig="whatever")), sig)
+tampered = dict(rec, activated=rec["activated"] + 86400 * 365)
+check("a changed date changes the signature", main._sign(tampered) != sig, True)
+
+# --- licence status maths ---------------------------------------------------
+# load_license is replaced in memory, so the real licence file is untouched.
+_real_load = main.load_license
+try:
+    day = 86400
+    now = int(time.time())
+
+    main.load_license = lambda: {"valid": True, "activated": now - 10 * day}
+    st = main.license_state()
+    check("fresh licence is 'licensed'", st["status"], "licensed")
+    check("fresh licence days_left", st["days_left"],
+          main.LICENSE_TERM_DAYS - 10)
+
+    main.load_license = lambda: {
+        "valid": True, "activated": now - (main.LICENSE_TERM_DAYS + 1) * day}
+    check("past the term it is 'expired'",
+          main.license_state()["status"], "expired")
+
+    main.load_license = lambda: {
+        "valid": True, "activated": now - (main.LICENSE_TERM_DAYS - 1) * day}
+    st = main.license_state()
+    check("the last day is still licensed", st["status"], "licensed")
+    check("the last day has 1 day left", st["days_left"], 1)
+finally:
+    main.load_license = _real_load
+
+print()
+if _fails:
+    print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))
+    sys.exit(1)
+print("all passed")

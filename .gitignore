@@ -1,0 +1,44 @@
+# ---------------------------------------------------------------
+# JustPages for Windows — .gitignore
+# Source and docs are tracked. Build output, local state and the
+# hand-made .bak copies are not: git is the history now.
+# ---------------------------------------------------------------
+
+# Build output (dist\ holds the ~190 MB MSIX — never commit this)
+dist/
+build/
+*.msix
+*.appx
+*.pyinstaller/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Local machine state — licence and settings are per-machine, and
+# license.json in particular must never leave this computer
+license.json
+settings.json
+recent.json
+*.log
+
+# Hand-made backups, superseded by git history
+*.bak
+*.bak-*
+_to_delete/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# Nextcloud artefacts
+.sync*
+*.~lock*
+*conflicted copy*

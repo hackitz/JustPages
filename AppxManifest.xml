@@ -1,0 +1,82 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+  JustPages MSIX manifest.
+
+  Identity below is already filled in from Partner Center for the reserved
+  "JustPages" product (Store ID 9NBQ39WBW1TQ, Package Family Name
+  HackitzLabs.JustPages_32ap6wdydkwra) â€” no edits needed to ship.
+
+  Version must be four parts and END IN 0 (the Store requires the 4th field = 0).
+  Bump the third field for each new submission: 0.9.0.0 -> 0.9.1.0 -> 1.0.0.0 ...
+-->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
+  <Identity Name="HackitzLabs.JustPages" Publisher="CN=50DC1B50-6D40-4808-9085-B7D77351BBF8" Version="1.0.14.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>JustPages - PDF Reader and Editor</DisplayName>
+    <PublisherDisplayName>HackitzLabs</PublisherDisplayName>
+    <Description>A simple, privacy-first PDF reader and editor for Windows.</Description>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="JustPages" Executable="JustPages.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="JustPages" Description="A simple, privacy-first PDF reader and editor." BackgroundColor="#FFFFFF" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\Square71x71Logo.png" Square310x310Logo="Assets\Square310x310Logo.png" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#FFFFFF" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- Let JustPages open .pdf files (Store-friendly file association) -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="pdf">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.pdf</uap:FileType>
+            </uap:SupportedFileTypes>
+            <uap:DisplayName>PDF Document</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <!-- Adds JustPages to "Open with" for these; Windows does not change the default app -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="jpimages">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.png</uap:FileType>
+              <uap:FileType>.jpg</uap:FileType>
+              <uap:FileType>.jpeg</uap:FileType>
+              <uap:FileType>.bmp</uap:FileType>
+              <uap:FileType>.gif</uap:FileType>
+              <uap:FileType>.tif</uap:FileType>
+              <uap:FileType>.tiff</uap:FileType>
+              <uap:FileType>.webp</uap:FileType>
+            </uap:SupportedFileTypes>
+            <uap:DisplayName>Picture (opens as a PDF)</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <!-- Adds JustPages to "Open with" for these; Windows does not change the default app -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="jpdocuments">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.xps</uap:FileType>
+              <uap:FileType>.oxps</uap:FileType>
+              <uap:FileType>.epub</uap:FileType>
+              <uap:FileType>.mobi</uap:FileType>
+              <uap:FileType>.fb2</uap:FileType>
+              <uap:FileType>.cbz</uap:FileType>
+            </uap:SupportedFileTypes>
+            <uap:DisplayName>Document (opens as a PDF)</uap:DisplayName>
+            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <!-- Required so a normal Win32/PySide6 desktop exe can run inside MSIX -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

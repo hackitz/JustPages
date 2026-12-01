@@ -1,0 +1,30 @@
+JustPages - Notes for certification (as live in Partner Center, submission 13, 2026-09-20)
+Paste into Partner Center -> JustPages -> Supplemental info -> Additional Testing Information.
+Customers never see it. The master copy is in HackitzLabs-HQ:
+  01-Products\JustPages for Windows\Release\Certification Notes (live 2026-09-20).md
+Change that file and Partner Center together; this file is a copy of it.
+============================================================================
+
+RESPONSE TO 10.8.1 FINDING (Help > Unlock JustPages)
+JustPages is a non-game Windows desktop app and is not available on Xbox. Policy 10.8.1 permits non-game products on PC to use a secure third-party purchase API, so the unlock is sold through Payhip. As 10.8.2 requires, the product declaration "This product allows users to make purchases, but does not use the Microsoft Store commerce system" is checked on this submission, the Unlock dialog names Payhip, the purchase is completed and confirmed on Payhip's own checkout in the browser, and the app never collects payment details.
+
+ABOUT
+JustPages is a non-game desktop productivity app — a PDF reader/editor for Windows — packaged as MSIX from a native Win32 build (Python / PySide6).
+
+FULL TRUST
+The package declares the runFullTrust capability because it is a native Win32 desktop application; this is required for it to run and is used only for local PDF viewing and editing. No sign-in or account is required and the app works offline.
+
+IN-APP PURCHASE / COMMERCE (third-party provider)
+JustPages is free to read one document at a time. An optional unlock ($4.99, valid 2 years from activation) enables opening several documents at once. (The limit counts documents, not tabs or windows: a second document is a second document either way.) There is no subscription and no auto-renewal: the two-year term funds continued development, and if it is not renewed the app simply returns to its free single-document mode. No recurring charge is ever made. This unlock is sold through Payhip, a secure third-party commerce provider, as permitted for non-game PC products under Microsoft Store Policy 10.8.1. Per 10.8.2: the app clearly identifies Payhip as the commerce provider, the customer completes and confirms the purchase on Payhip's own checkout, and all payment/card details are handled entirely by Payhip — the app never collects or stores them. No Microsoft Store in-app purchase API is used.
+
+HOW TO TEST WITHOUT PURCHASING
+The first 30 days are a full-feature trial: every feature, including opening multiple documents at once, is unlocked during the trial, so the app can be evaluated completely with no purchase. License activation is optional and simply extends multi-document use after the trial ends. Reading one document at a time remains free forever, with no prompt, after the trial.
+
+GENERAL TEST STEPS
+Launch JustPages, open any PDF (File > Open, or right-click a .pdf > Open with > JustPages), then try viewing, zooming, highlighting and notes, editing the words of a paragraph, Find and Replace (Ctrl+H), adding text, a signature or a picture, page operations, and Save a Copy.
+Exporting (new in this version): with a PDF open, use File > Export To > Pictures (PNG or JPG), choose This page, and confirm an image file is written. File > Export To > Plain Text writes a .txt, and File > Export To > Word Document writes a .docx. The same formats also appear in Save As under "Save as type". Exports run on the main thread with a progress dialog and a Stop button; no network call is made.
+
+NETWORK USE
+The app works offline. The only network call it ever makes occurs if a user chooses to activate a purchased license: the license key is sent to the developer's own verification service at hackitzlabs-licence.hackitzlabs.workers.dev, which confirms it with Payhip and returns whether it is valid plus the email address on the purchase. This happens once, at activation. The app does not re-check the license at launch or on any schedule, and makes no other network connection of any kind. No document content is ever transmitted.
+Links inside a PDF: when the user chooses to open a web or email link, JustPages asks first and then hands the address to the default browser or mail app, which makes the connection. Help > Unlock JustPages opens Payhip in the browser the same way.
+Privacy policy: https://hackitzlabs.net/justpages-windows-privacy/
