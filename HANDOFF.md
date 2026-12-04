@@ -205,6 +205,30 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-03 — 1.0.14.0 went LIVE, and submission 20 carries the AGPL licence terms
+- **1.0.14.0 is live in the Store.** Verified the live public listing renders the new
+  licence-model copy: the unlimited-windows bullet, the print-preview bullet, the rewritten
+  pricing block and "That is the only thing it unlocks" are all present, with no trace of the
+  old "one document at a time" wording. "What's new" does NOT render on the apps.microsoft.com
+  web page at all — Microsoft only shows it in the Store app — but Partner Center confirms the
+  field holds the right 518 characters.
+- **Submission 20 created and submitted — listing only, package unchanged.** The Additional
+  license terms now carry the AGPL grant, the source URL and the trademark reservation; 1,570
+  characters, re-read after a full page reload before submitting, since this listing has
+  silently dropped a save twice. Status: In certification, pre-processing.
+- **Where the field actually lives:** Store listings > English (United States) > Additional
+  information — NOT under Properties. Earlier notes in this handoff said Properties; they were
+  wrong. Properties holds the privacy/website/support URLs and the product declarations.
+- Brand rule applied: the drafted terms said "Kevin Covey, trading as HackitzLabs"; the
+  BRAND-STATUS block at the top of this file forbids a legal-entity name in customer-facing
+  copy, so the live text says "trademarks of HackitzLabs". **The repo copies still carry the
+  personal name** — `main.py`'s copyright line and the README trademark paragraph. That is
+  normal and arguably correct for a copyright notice, but it is an inconsistency worth a
+  decision rather than a drift.
+- With this, the AGPL work is complete end to end: source public and tagged, licence notices in
+  the app, About box showing the licence and source link, README explaining it, and the Store
+  terms telling customers where the source is.
+
 ### 2026-12-03 — requirements.txt installed and pushed; MSIX archive moved out of Nextcloud
 - `pip install -r requirements.txt` on the laptop's BUILD interpreter: every pin already
   satisfied, nothing changed. The laptop is now the reference environment and the pin
