@@ -5,7 +5,7 @@ Open, view, navigate, search, annotate, and do basic page ops on PDFs.
 Stack: PySide6 (Qt 6) + PyMuPDF (fitz).
 Run:   python main.py [optional.pdf]
 
-Copyright (C) 2026 Kevin Covey, trading as HackitzLabs.
+Copyright (C) 2026 HackitzLabs.
 
 This program is free software: you can redistribute it and/or modify it
 under the terms of the GNU Affero General Public License as published by

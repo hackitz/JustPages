@@ -183,5 +183,5 @@ build that version, including `JustPages.spec` and `build-msix.ps1`.
 | [python-docx](https://python-docx.readthedocs.io/) | MIT | Writing the .docx file |
 
 Trademarks are not licensed. "JustPages", "HackitzLabs" and the HackitzLabs logo
-remain the property of Kevin Covey, trading as HackitzLabs. A fork is welcome to
+remain the property of HackitzLabs. A fork is welcome to
 use this code; it may not present itself as JustPages or as a HackitzLabs product.
