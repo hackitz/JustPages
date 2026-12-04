@@ -71,7 +71,7 @@ APP_VERSION = "1.0.14"   # kept in sync with AppxManifest.xml by build-msix.ps1
 # Where the Corresponding Source for THIS build is published. The AGPL requires
 # that anyone who receives the program can get the matching source, so this must
 # point at a public repository holding the tag for the shipped version.
-SOURCE_URL  = "https://github.com/hackitz/JustPages-windows"
+SOURCE_URL  = "https://github.com/hackitz/JustPages"
 PAGE_GAP = 16          # gap between pages in the scroll view (scene units at zoom 1)
 THUMB_WIDTH = 160      # thumbnail render width in px
 MAX_RECENT = 8         # recent-files list length

@@ -228,7 +228,7 @@ Newest first. Append only — never delete or rewrite an entry.
     the source again.
   - `Store Listing\Microsoft Store Listing.md` — new Additional license terms carrying the AGPL
     grant and source URL; the 11-05 text archived below it.
-- **`SOURCE_URL` is a guess: `https://github.com/hackitz/JustPages-windows`.** The repo does not
+- **`SOURCE_URL` is a guess: `https://github.com/hackitz/JustPages`.** The repo does not
   exist yet. The local repo has a commit (`61fefea`, branch `master`) but **no remote** — nothing
   has been pushed. If Kev names it differently, one line in `main.py` changes.
 - **Order matters: the repo must be public and tagged BEFORE the Store terms go live.** Those
