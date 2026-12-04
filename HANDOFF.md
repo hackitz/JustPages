@@ -205,6 +205,67 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-03 — requirements.txt pinned. And the real cause of the build divergence found
+- **The two machines were never the whole story. There are two Pythons.** `build-msix.ps1`
+  line 23 (and `build.bat`) prefer
+  `%LOCALAPPDATA%\Programs\Python\Python312\python.exe` and fall back to PATH `python`
+  only if that is missing. So `pip freeze` in a PowerShell window can describe an
+  interpreter the build never touches, and `pip install -r requirements.txt` run the obvious
+  way can install into the wrong one and change nothing about the package.
+- Machine identification, for future reference: **laptop = `C:\Users\hacki`,
+  desktop = `C:\Users\hackit`.** One letter apart. The laptop's build interpreter is
+  Python 3.12.10.
+- Measured on the laptop's build interpreter: PyMuPDF 1.28.0, PySide6 6.11.1 (+ Addons,
+  Essentials, shiboken6), pdf2docx 0.5.13, python-docx 1.2.0, numpy 2.5.3,
+  opencv-python-headless 5.0.0.93, fonttools 4.65.0, pillow 12.3.0.
+- The shipped 1.0.14.0 payload carries `numpy-2.5.5.dist-info`, proving it was built on the
+  desktop with the other set (PyMuPDF 2.1 / PySide6 6.12).
+- **Kev chose to pin to the 1.28.0 set**, not the 2.1 set that is in certification. Reason:
+  1.28.0 is what the app was developed and tested on and what CLAUDE.md's rendering,
+  redaction and annotation notes describe. PyMuPDF 2.x wraps the same MuPDF 1.28.6 engine,
+  so it buys nothing worth the uncertainty.
+- **Consequence to remember: the live 1.0.14.0 package does NOT match the pin.** The first
+  build made after `pip install -r requirements.txt` will differ from what is in the Store.
+  That is intended. Expect 1.0.15.0 to be the first build the pin actually describes, and
+  run the full checklist on it rather than treating it as a routine release.
+- `requirements.txt` now carries exact `==` pins plus a header explaining all of the above,
+  including the install command that targets the build interpreter.
+
+**Worth doing, not done:** `build-msix.ps1`'s silent fallback to PATH `python` is the
+mechanism that let this happen unnoticed. Making it fail loudly when the expected
+interpreter is missing — rather than quietly building with a different one — would turn a
+silent divergence into an obvious error. One `throw` instead of one fallback.
+
+**Also noted, not done:** `dist\` is **2.4 GB with 17 MSIX files** going back to
+`JustPages_0.9.4.0.msix` (August), all inside the Nextcloud sync root and all re-syncing on
+every build. This is very likely the real engine behind the pack failures that
+"pause Nextcloud sync" and "always keep on this device" have been patching around. Moving
+the archive to `D:\builds\` and keeping only the current MSIX would reclaim the space on
+both machines and remove most of the sync pressure.
+
+### 2026-12-03 — SOURCE IS PUBLIC. https://github.com/hackitz/JustPages
+- Public repo created, `main` pushed (3 commits, 10.59 MiB), tag **`v1.0.14.0`** pushed.
+  Verified on github.com: visibility Public, GitHub detects the licence as **AGPL-3.0**,
+  `LICENSE` present, README licence section present, 1 tag.
+- The AGPL obligation is now live and ongoing: **every future Store build gets its source
+  pushed and tagged to match the version** (`v1.0.15.0`, and so on) BEFORE or alongside the
+  submission. Build scripts count as Corresponding Source — `JustPages.spec` and
+  `build-msix.ps1` are both in the repo.
+- Pre-push secret sweep, clean: the only key in the source is `_RECORD_KEY`, the HMAC that makes
+  `license.json` tamper-evident. The code's own comment already says it is not a secret and ships
+  inside the app. The Payhip product secret lives in the Cloudflare Worker and never touches the
+  client. Publishing lowered the effort to forge a licence record from "unpack the MSIX" to
+  "read the repo" — a difference of convenience, not of kind. No change needed.
+- Branch renamed `master` -> `main` to match his other repos.
+
+**The one thing left, and it is BLOCKED:** the Store's Additional license terms still carry the
+11-05 text with no AGPL grant and no source URL. The new text is ready in
+`Store Listing\Microsoft Store Listing.md`. It cannot be entered while 1.0.14.0 sits in
+certification — a submission in certification is locked. Enter it the moment 1.0.14.0 goes live
+(Update -> Properties -> Additional license terms -> Submit), or in the next release's
+submission, whichever comes first. Until then the Store listing does not mention that JustPages
+is free software, which is a gap in the AGPL paperwork, not in the licence itself.
+
 ### 2026-12-03 — DECISION: JustPages goes AGPL-3.0. The PyMuPDF question is closed
 - Artifex never replied to the 2026-09-24 enquiry and publishes no price. Their licensing page
   says plainly: if you cannot meet the AGPL, a commercial licence is required. A paid

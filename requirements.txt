@@ -1,3 +1,38 @@
-PySide6>=6.6
-PyMuPDF>=1.26
-pdf2docx>=0.5.13
+# JustPages for Windows — pinned 2026-12-03.
+#
+# These are EXACT pins, not ranges. Unpinned ranges are how the laptop and the
+# desktop came to build different binaries from identical source: 1.0.14.0 was
+# packaged with PyMuPDF 2.1 / numpy 2.5.5 on the desktop, while the laptop had
+# PyMuPDF 1.28.0 / numpy 2.5.3. Do not loosen these to >= again.
+#
+# Pinned to the 1.28.0 set deliberately. That is the combination the app was
+# developed and tested on, and the one CLAUDE.md's rendering, redaction and
+# annotation notes describe. PyMuPDF 2.x is a renumbering of the Python binding
+# that wraps the same MuPDF 1.28.6 engine, so it is not a step forward worth the
+# uncertainty.
+#
+# IMPORTANT — install into the interpreter the BUILD uses, not whatever `python`
+# resolves to on PATH. build-msix.ps1 prefers:
+#     %LOCALAPPDATA%\Programs\Python\Python312\python.exe
+# so install with:
+#     & "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -m pip install -r requirements.txt
+# Installing with the wrong interpreter changes nothing about the build.
+#
+# After changing anything here, rebuild and run the BUILT app — not the source.
+
+# --- Direct dependencies ---
+PyMuPDF==1.28.0
+PySide6==6.11.1
+pdf2docx==0.5.13
+
+# --- Tied to the above; versions must match PySide6 exactly ---
+PySide6_Addons==6.11.1
+PySide6_Essentials==6.11.1
+shiboken6==6.11.1
+
+# --- Pulled in by pdf2docx. Pinned because they ship inside the package. ---
+python-docx==1.2.0
+numpy==2.5.3
+opencv-python-headless==5.0.0.93
+fonttools==4.65.0
+pillow==12.3.0

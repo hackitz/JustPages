@@ -94,14 +94,34 @@ attempts). Saving is not the same as saved.
 Store commerce system" must stay ticked** on every submission. It is Store policy
 10.8.1 and an unticked box failed certification on 2026-09-19.
 
-## 7. Upload, then submit
+## 7. Publish the source for this version (AGPL — not optional)
+
+JustPages is licensed under the GNU AGPL v3, because PyMuPDF is. Anyone who receives the
+app is entitled to the source that built it, so the repo must carry a tag matching the
+version in the package before that version reaches customers.
+
+```powershell
+cd "D:\Nextcloud\0-Apps i'm working on\Windows apps\pdf"; git push origin main; git tag -a v<VERSION> -m "JustPages <VERSION>"; git push origin v<VERSION>
+```
+
+Use the full four-part version, as in `v1.0.14.0`, matching `AppxManifest.xml`.
+
+Check before tagging: `SOURCE_URL` in `main.py` still points at
+https://github.com/hackitz/JustPages, the licence notice is still in the module docstring,
+and Help > About still shows the licence and the source link. A release that quietly drops
+those puts the app back out of compliance.
+
+Skipping this step is not a cosmetic miss. Shipping a build whose source is not published
+is exactly the position the AGPL decision of 2026-12-03 was taken to get out of.
+
+## 8. Upload, then submit
 
 Upload the `.msix` in Packages and confirm the version shown is the one you just
 built — not the previous package carried over. If the app was renamed, the
 **Product name** dropdown only appears once a package carrying the new name is
 uploaded; pick the name there.
 
-## 8. Log it
+## 9. Log it
 
 Add a dated entry to `HANDOFF.md` (newest first, append only): what shipped, what
 is verified, what is not. Then rewrite the JustPages row and add a log line in
