@@ -37,6 +37,7 @@ import shutil
 import time
 import hmac
 import hashlib
+import base64
 import zlib
 import ctypes
 import urllib.request
@@ -503,6 +504,56 @@ def _license_path():
     # of settings, so two windows saving can clobber it (see CLAUDE.md traps).
     # Licence state is read and written on demand and never cached per window.
     return os.path.join(_appdata_dir(), "license.json")
+
+
+# ---------------------------------------------------------------------------
+# Takeoff metadata — what JustPages stores inside a PDF about measurement.
+#
+# Lives in the PDF catalog under /JustPages, NOT in document metadata: the
+# Protect menu's "Remove Private Information" and "Private Copy" strip
+# metadata, which would silently destroy a drawing's calibration.
+#
+# Shape: {"v": 1, "pins": <int>, "pages": {"<page xref>": {"scale": <float>,
+# "unit": "<str>"}}}. Keyed by page XREF, not page index, so calibration
+# follows the page when pages are reordered, deleted or inserted.
+# ---------------------------------------------------------------------------
+TAKEOFF_META_VERSION = 1
+
+
+def empty_takeoff_meta():
+    return {"v": TAKEOFF_META_VERSION, "pins": 0, "pages": {}}
+
+
+def encode_takeoff_meta(meta):
+    """Pack takeoff metadata into an ASCII string safe for a PDF string object.
+
+    JSON, then base64 - base64 so the payload can never contain a parenthesis,
+    backslash or non-ASCII character that would need escaping where it is
+    stored. A unit of 'm²' must survive the round trip intact.
+    """
+    raw = json.dumps(meta, sort_keys=True, separators=(",", ":"))
+    return base64.b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def decode_takeoff_meta(raw):
+    """Unpack what encode_takeoff_meta wrote. Never raises.
+
+    Anything unreadable - absent, corrupt, or written by a version this build
+    does not know - comes back as empty metadata. An unrecognised payload may
+    cost the reader their calibration; it must never cost them the document.
+    """
+    if not raw:
+        return empty_takeoff_meta()
+    try:
+        meta = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
+        if not isinstance(meta, dict) or meta.get("v") != TAKEOFF_META_VERSION:
+            return empty_takeoff_meta()
+        pages = meta.get("pages")
+        return {"v": TAKEOFF_META_VERSION,
+                "pins": int(meta.get("pins") or 0),
+                "pages": pages if isinstance(pages, dict) else {}}
+    except Exception:
+        return empty_takeoff_meta()
 
 
 def _sign(rec):

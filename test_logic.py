@@ -113,6 +113,27 @@ try:
 finally:
     main.load_license = _real_load
 
+# ---- takeoff: catalog metadata codec ----
+_meta = {"v": 1, "pins": 3, "pages": {"12": {"scale": 0.25, "unit": "ft"}}}
+_empty_meta = {"v": 1, "pins": 0, "pages": {}}
+_awkward_unit = 'm² ) \\ "'
+
+check("takeoff meta round trip",
+      main.decode_takeoff_meta(main.encode_takeoff_meta(_meta)), _meta)
+check("takeoff meta awkward unit survives",
+      main.decode_takeoff_meta(main.encode_takeoff_meta(
+          {"v": 1, "pins": 0, "pages": {"4": {"scale": 1.0, "unit": _awkward_unit}}}
+      ))["pages"]["4"]["unit"], _awkward_unit)
+check("takeoff meta missing key", main.decode_takeoff_meta(None), _empty_meta)
+check("takeoff meta corrupt", main.decode_takeoff_meta("not base64 at all!!"), _empty_meta)
+check("takeoff meta future version",
+      main.decode_takeoff_meta(main.encode_takeoff_meta(
+          {"v": 99, "pins": 7, "pages": {}})), _empty_meta)
+check("takeoff meta keyed by xref",
+      sorted(main.decode_takeoff_meta(main.encode_takeoff_meta(
+          {"v": 1, "pins": 0, "pages": {"31": {"scale": 2.0, "unit": "mm"}}}))["pages"]),
+      ["31"])
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))
