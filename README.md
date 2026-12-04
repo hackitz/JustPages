@@ -142,3 +142,46 @@ building so the association points at `dist\JustPages.exe`; otherwise it points 
 Windows won't let an app silently make itself the default, so the last step is
 manual and one-time: right-click any `.pdf` → **Open with → Choose another app →
 JustPages → Always**. After that, double-clicking any PDF opens it here.
+
+## Licence
+
+JustPages is free software, licensed under the
+**[GNU Affero General Public License, version 3](https://www.gnu.org/licenses/agpl-3.0.html)**
+or (at your option) any later version. The full text is in [`LICENSE`](LICENSE).
+
+**Why AGPL.** JustPages renders and edits PDFs with
+[PyMuPDF](https://pymupdf.readthedocs.io/), which Artifex dual-licenses as either
+AGPL-3.0 or a paid commercial licence. There is no third option: a program that
+links PyMuPDF is either AGPL itself or covered by a commercial agreement with
+Artifex. JustPages takes the AGPL route, so the source is published and anyone may
+read it, build it, modify it and pass it on under the same licence.
+
+**What that means for you.** You may use JustPages for anything, including at work
+and for money. You may modify it. You may redistribute it, modified or not, as long
+as you pass on the same freedoms and make your source available.
+
+**What it means for the paid licence.** The $4.99 two-year licence sold through
+Payhip unlocks tabs in the official HackitzLabs build and funds continued
+development. It is not a restriction on your rights under the AGPL: the source
+below builds a complete program, and nothing here prevents you from changing it.
+Buying a licence buys the maintained build, the updates and the support — not
+permission.
+
+### Corresponding source
+
+Every version published to the Microsoft Store has a matching tag in this
+repository (for example `v1.0.14.0`). The repository contains everything needed to
+build that version, including `JustPages.spec` and `build-msix.ps1`.
+
+### Third-party components
+
+| Component | Licence | Used for |
+|---|---|---|
+| [PyMuPDF](https://pymupdf.readthedocs.io/) | AGPL-3.0 (or Artifex commercial) | PDF rendering, editing, annotations, redaction |
+| [PySide6](https://doc.qt.io/qtforpython/) (Qt 6) | LGPL-3.0 | The user interface |
+| [pdf2docx](https://pypi.org/project/pdf2docx/) | MIT | Word (.docx) export |
+| [python-docx](https://python-docx.readthedocs.io/) | MIT | Writing the .docx file |
+
+Trademarks are not licensed. "JustPages", "HackitzLabs" and the HackitzLabs logo
+remain the property of Kevin Covey, trading as HackitzLabs. A fork is welcome to
+use this code; it may not present itself as JustPages or as a HackitzLabs product.

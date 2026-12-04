@@ -205,6 +205,46 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-03 — DECISION: JustPages goes AGPL-3.0. The PyMuPDF question is closed
+- Artifex never replied to the 2026-09-24 enquiry and publishes no price. Their licensing page
+  says plainly: if you cannot meet the AGPL, a commercial licence is required. A paid
+  closed-source app cannot meet the AGPL. So the choice was buy a licence nobody will quote,
+  rewrite the PDF layer, or publish the source. **Kev chose to publish the source.**
+- Re-engineering was costed from the code, not guessed: **218 `fitz.` references**, every
+  annotation type, `apply_redactions` (the Edit Text implementation), all six form-widget types,
+  encryption, TOC, links, pixmaps, fonts, `update_textbox`. And `pdf2docx` declares
+  `Requires-Dist: PyMuPDF>=1.26.7` (read from the wheel metadata), so Word export dies with it.
+  Months of work for a less capable app. Rejected.
+- **Done this session, all on disk, nothing published yet:**
+  - `LICENSE` — full AGPL-3.0 text, taken from PyMuPDF's own wheel so it is the exact text
+    Artifex ships.
+  - `main.py` — AGPL notice in the module docstring; new `SOURCE_URL` constant beside
+    `APP_VERSION`; `show_about()` now shows the licence and the source link. Syntax checked
+    with `ast.parse`; NOT run and NOT built.
+  - `README.md` — a Licence section explaining why AGPL, what it means for users, that the
+    $4.99 licence buys the maintained build rather than permission, the corresponding-source
+    rule, a third-party licence table, and the trademark reservation.
+  - `CLAUDE.md` — a new top section recording the decision so no future chat proposes closing
+    the source again.
+  - `Store Listing\Microsoft Store Listing.md` — new Additional license terms carrying the AGPL
+    grant and source URL; the 11-05 text archived below it.
+- **`SOURCE_URL` is a guess: `https://github.com/hackitz/JustPages-windows`.** The repo does not
+  exist yet. The local repo has a commit (`61fefea`, branch `master`) but **no remote** — nothing
+  has been pushed. If Kev names it differently, one line in `main.py` changes.
+- **Order matters: the repo must be public and tagged BEFORE the Store terms go live.** Those
+  terms promise source at a URL; the promise has to be true the moment anyone can read it.
+- **Open question before announcing:** the Microsoft Store's Standard Application License Terms
+  restrict redistribution in ways the GPL family forbids. The escape hatch is supplying your own
+  terms in the Additional license terms field, which is what the new text does. Worth confirming.
+
+### 2026-12-01 — Payhip download-instructions PDF uploaded
+- Kev uploaded the corrected `JustPages-Download-Instructions-HackitzLabs.pdf` to Payhip. Buyers now
+  get the version with the HackitzLabs footer and Author metadata, step 5, and the
+  "PDF Reader and Editor" subtitle. The entries below listing this as outstanding are now closed.
+- Remaining open on this product: PyMuPDF AGPL (Artifex, no reply since 2026-09-24); unpinned
+  `requirements.txt`; the 93 `mupdf-devel` files in the package; 1.0.14.0 in certification, listing
+  text not yet re-read on the live Store page.
+
 ### 2026-12-01 — CORRECTION: this project is NOT under git, and never has been
 - The entry below says to "commit the 1.0.14.0 version bump from the laptop". **There is nothing to
   commit.** `git status` on the laptop: `fatal: not a git repository`. The project folder has no

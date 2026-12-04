@@ -5,6 +5,25 @@ Open, view, navigate, search, annotate, and do basic page ops on PDFs.
 Stack: PySide6 (Qt 6) + PyMuPDF (fitz).
 Run:   python main.py [optional.pdf]
 
+Copyright (C) 2026 Kevin Covey, trading as HackitzLabs.
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or (at your
+option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Affero General Public License
+for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+Source code: see SOURCE_URL below.  JustPages uses PyMuPDF, which is itself
+AGPL-3.0 unless you hold an Artifex commercial licence; that is why this
+program is AGPL too.
+
 This single file is the runnable prototype. See DESIGN.md for the target
 multi-module architecture it will grow into.
 """
@@ -49,6 +68,10 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 APP_TITLE = "JustPages — PDF Reader and Editor"
 APP_VERSION = "1.0.14"   # kept in sync with AppxManifest.xml by build-msix.ps1
+# Where the Corresponding Source for THIS build is published. The AGPL requires
+# that anyone who receives the program can get the matching source, so this must
+# point at a public repository holding the tag for the shipped version.
+SOURCE_URL  = "https://github.com/hackitz/JustPages-windows"
 PAGE_GAP = 16          # gap between pages in the scroll view (scene units at zoom 1)
 THUMB_WIDTH = 160      # thumbnail render width in px
 MAX_RECENT = 8         # recent-files list length
@@ -6350,10 +6373,15 @@ class MainWindow(QMainWindow):
     def show_about(self):
         QMessageBox.about(
             self, "About JustPages",
-            f"<b>JustPages</b> — A Simple PDF Reader<br>"
+            f"<b>JustPages</b> — PDF Reader and Editor<br>"
             f"Version {APP_VERSION}<br><br>"
             "A simple, privacy-first PDF reader and editor for Windows.<br>"
-            "HackitzLabs")
+            "HackitzLabs<br><br>"
+            "Free software under the "
+            "<a href='https://www.gnu.org/licenses/agpl-3.0.html'>GNU AGPL v3</a>."
+            "<br>Source code: "
+            f"<a href='{SOURCE_URL}'>{SOURCE_URL}</a><br>"
+            "Uses PyMuPDF (AGPL-3.0) and PySide6 (LGPL-3.0).")
 
     # ---- construction commands ----
     def _choose_stamp(self, label):

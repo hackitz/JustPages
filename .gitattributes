@@ -1,0 +1,20 @@
+# ---------------------------------------------------------------
+# Line endings. Text is stored LF in the repo, which is what the
+# files on disk already use. Windows script types are checked out
+# CRLF: .bat in particular can misbehave with LF-only endings.
+# ---------------------------------------------------------------
+* text=auto eol=lf
+
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# Binaries — never convert, never diff as text
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.ico  binary
+*.pdf  binary
+*.msix binary
+*.ttf  binary
+*.otf  binary

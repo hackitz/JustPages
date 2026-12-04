@@ -1,5 +1,10 @@
 # CLAUDE.md — JustPages for Windows
 
+> **Git runs on the LAPTOP only.** Only the laptop has `.git` folders (Nextcloud excludes `.git`,
+> so the desktop copy has none). On the desktop (hackitz-desktop, user `hackit`) never run any git
+> command, never `git init`, and never create a `.git` folder: a missing `.git` means you are on the
+> desktop, not that the repo needs creating. Kev commits on the laptop himself (weekly `commit-all.ps1`).
+
 > **Read `HANDOFF.md` first. Update it last.** It sits beside this file and holds where the
 > project actually is — current state, what's next, what's blocked, what was already ruled
 > out, and the session log. Updating it is what makes running `/clear` safe. Contract in the
@@ -71,6 +76,44 @@ python main.py
 
 No certificate password exists in this tree. The Store signs the package — see
 `../CLAUDE.md`, "MSIX and Microsoft Store rules".
+
+---
+
+## Copyright licence — JustPages is AGPL-3.0 (decided 2026-12-03)
+
+**Do not propose making this closed-source again, and do not remove the licence notices.**
+
+JustPages links PyMuPDF, which Artifex dual-licenses: AGPL-3.0, or a paid commercial
+licence. There is no third option. Artifex was contacted on 2026-09-24 about commercial
+terms and never replied, and no price is published anywhere - their distribution tiers say
+"per-copy cost with a quarterly minimum fee, contact sales", which is aimed at volume
+customers. Rather than ship in violation, JustPages takes the AGPL route.
+
+Replacing the engine was considered and rejected: `main.py` carries **218 `fitz.`
+references**, including every annotation type, `apply_redactions` (which IS the Edit Text
+implementation), all six form-widget types, encryption, TOC, links, pixmaps and fonts.
+`pdf2docx` also hard-requires `PyMuPDF>=1.26.7`, so Word export dies with it. A free stack
+(pypdfium2 + pikepdf + pdfminer.six) would be months of work and a less capable app.
+
+**What this obliges, every release:**
+
+- `LICENSE` (full AGPL-3.0 text) stays in the repo root.
+- The notice at the top of `main.py` and the licence + source lines in `show_about()` stay.
+- `SOURCE_URL` in `main.py` points at the public repo; Help > About shows it.
+- The source for each shipped build is published and **tagged to match the version**
+  (`v1.0.14.0`), including `JustPages.spec` and `build-msix.ps1` - build scripts are part
+  of the Corresponding Source.
+- The Store's Additional license terms carry the AGPL grant and the source URL.
+- Any new dependency must be AGPL-compatible. PySide6 (LGPL-3.0), pdf2docx and python-docx
+  (MIT) all are.
+
+**What it does NOT change:** the $4.99 Payhip licence still gates tabs, and that is allowed.
+The AGPL governs the source, not what features a build enables. Someone may legally build a
+gate-free JustPages from this source; they may not call it JustPages or HackitzLabs, because
+trademarks are not licensed under the AGPL.
+
+AGPL section 13 (network use) does not apply to a desktop app. It would if JustPages ever
+gained a server component.
 
 ---
 
