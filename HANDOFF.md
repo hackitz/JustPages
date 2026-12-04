@@ -205,6 +205,28 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-03 — requirements.txt installed and pushed; MSIX archive moved out of Nextcloud
+- `pip install -r requirements.txt` on the laptop's BUILD interpreter: every pin already
+  satisfied, nothing changed. The laptop is now the reference environment and the pin
+  describes it exactly. **The desktop has NOT been done** — it is still on PyMuPDF 2.1 and
+  will actually move when the same command is run there.
+- Pin + checklist committed (`9331b6e`) and pushed to the public repo.
+- **16 old MSIX files moved out of the sync root** to `D:\builds\JustPages-msix-archive` on
+  the LAPTOP, leaving only `JustPages_1.0.14.0.msix` (189 MB) in `dist\`. Nothing deleted.
+  Note this propagated: moving files out of a Nextcloud folder is a delete to Nextcloud, so
+  the old packages are gone from the server and from the desktop's copy too. The archive
+  exists only on the laptop's `D:\builds\`.
+
+**Still open:**
+- `build-msix.ps1` silently falls back to PATH `python` when
+  `%LOCALAPPDATA%\Programs\Python\Python312\python.exe` is missing. Making it throw is the
+  right fix, but check the desktop HAS Python at that path first — otherwise the change
+  stops the desktop building instead of merely warning.
+- Store Additional license terms still lack the AGPL grant and source URL. Blocked until
+  1.0.14.0 leaves certification. Text is ready in `Store Listing\Microsoft Store Listing.md`.
+- Run `pip install -r requirements.txt` on the DESKTOP's build interpreter so both machines
+  match.
+
 ### 2026-12-03 — requirements.txt pinned. And the real cause of the build divergence found
 - **The two machines were never the whole story. There are two Pythons.** `build-msix.ps1`
   line 23 (and `build.bat`) prefer
