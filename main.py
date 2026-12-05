@@ -52,7 +52,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QAction, QActionGroup, QPixmap, QImage, QPainter, QColor, QKeySequence, QIcon,
     QFont, QPen, QDesktopServices, QPainterPath, QTransform, QFontDatabase,
-    QFontMetrics, QTextCursor
+    QFontMetrics, QTextCursor, QPolygonF
 )
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QGraphicsView, QGraphicsScene,
@@ -61,6 +61,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QStatusBar, QTabWidget, QInputDialog, QColorDialog,
     QScrollArea, QFormLayout, QCheckBox, QComboBox, QPushButton, QAbstractItemView,
     QToolButton, QMenu, QHBoxLayout, QTextEdit, QGraphicsLineItem, QGraphicsEllipseItem,
+    QGraphicsPolygonItem, QGraphicsPathItem,
     QDialog, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QDialogButtonBox,
     QTreeWidget, QTreeWidgetItem, QRadioButton, QButtonGroup, QProgressDialog
 )
@@ -600,22 +601,83 @@ def polygon_area(points):
     return abs(total) / 2.0
 
 
-MEASURE_END_STYLES = ("none", "arrows", "dots", "ticks")
+MEASURE_END_STYLES = ("none", "open", "closed", "dots", "ticks")
+MEASURE_WEIGHTS = ("thin", "normal", "thick", "extra")
 
 
 def measure_line_ends(style):
     """(start, end) line-end symbols for a distance measurement.
 
     Arrows at both ends are the drafting convention for a dimension and read
-    unambiguously as "this span". Dots show exactly where you clicked, which
-    matters when snapping to a corner. Ticks are the architectural habit.
-    Anything unknown falls back to a plain line.
+    unambiguously as "this span". PDF has two of them: an OPEN arrow is a bare
+    V of two strokes, a CLOSED arrow is a filled triangle. Dots show exactly
+    where you clicked, which matters when snapping to a corner. Ticks are the
+    architectural habit. Anything unknown falls back to a plain line.
+
+    "arrows" is the name this setting used before the two were separated, and
+    still means the open V it always wrote.
     """
     return {
+        "open": (fitz.PDF_ANNOT_LE_OPEN_ARROW, fitz.PDF_ANNOT_LE_OPEN_ARROW),
         "arrows": (fitz.PDF_ANNOT_LE_OPEN_ARROW, fitz.PDF_ANNOT_LE_OPEN_ARROW),
+        "closed": (fitz.PDF_ANNOT_LE_CLOSED_ARROW, fitz.PDF_ANNOT_LE_CLOSED_ARROW),
         "dots": (fitz.PDF_ANNOT_LE_CIRCLE, fitz.PDF_ANNOT_LE_CIRCLE),
         "ticks": (fitz.PDF_ANNOT_LE_SLASH, fitz.PDF_ANNOT_LE_SLASH),
     }.get(style, (fitz.PDF_ANNOT_LE_NONE, fitz.PDF_ANNOT_LE_NONE))
+
+
+MEASURE_END_SIZES = ("small", "normal", "large", "huge")
+
+
+def measure_end_size_pts(size):
+    """Arrowhead length in PDF points, independent of the line weight.
+
+    A PDF line-end symbol has no size of its own - viewers scale it from the
+    border width, so a hairline can only ever have a tiny head. Drawing the
+    head as geometry instead buys the thing a dimension actually wants: a
+    thin, precise line with a head you can see.
+    """
+    return {"small": 4.0, "normal": 7.0, "large": 11.0, "huge": 16.0}.get(
+        size, 7.0)
+
+
+def arrow_polyline_points(p1, p2, head):
+    """The vertices of a dimension line with a V head at each end.
+
+    One polyline traces the whole thing - first head, shaft, second head -
+    by retracing through each tip, so a measurement stays ONE annotation
+    rather than a shaft plus two heads to keep in sync.
+
+    The order is fixed and load-bearing: index 1 and index 4 are the measured
+    points, and everything that reads a measurement's length relies on that.
+    """
+    x1, y1 = float(p1[0]), float(p1[1])
+    x2, y2 = float(p2[0]), float(p2[1])
+    dx, dy = x2 - x1, y2 - y1
+    ln = math.hypot(dx, dy) or 1.0
+    ux, uy = dx / ln, dy / ln
+    px, py = -uy, ux
+    w = head * 0.42
+    a1 = (x1 + ux * head + px * w, y1 + uy * head + py * w)
+    a2 = (x1 + ux * head - px * w, y1 + uy * head - py * w)
+    b1 = (x2 - ux * head + px * w, y2 - uy * head + py * w)
+    b2 = (x2 - ux * head - px * w, y2 - uy * head - py * w)
+    return [a1, (x1, y1), a2, (x1, y1), (x2, y2), b1, (x2, y2), b2]
+
+
+ARROW_SHAFT_INDICES = (1, 4)    # which vertices are the measured points
+
+
+def measure_border_width(weight):
+    """Line width for a measurement, in points.
+
+    This is also what sizes the arrowhead: a PDF line-end symbol has no size
+    of its own, so viewers scale it from the line's border width. "Bigger
+    arrows" and "heavier line" are the same setting, and saying otherwise
+    would promise a control PDF does not have.
+    """
+    return {"thin": 1.0, "normal": 1.5, "thick": 2.5, "extra": 4.0}.get(
+        weight, 1.5)
 
 
 def label_font_size(page_width, page_height, multiplier=1.0):
@@ -1165,6 +1227,8 @@ class PdfDocument:
         self.label_scale = 1.0      # user multiplier for measurement label size
         self.measure_color = None   # None = each measurement's own default colour
         self.measure_ends = "none"  # line ends for a distance measurement
+        self.measure_weight = "normal"   # line width, which also sizes the ends
+        self.measure_end_size = "normal" # head length, for drawn (open V) heads
 
     def open(self, path, password=None):
         ext = os.path.splitext(path)[1].lower()
@@ -3330,7 +3394,15 @@ class PdfDocument:
             label = labels.get(mkey)
             verts = [(v[0], v[1]) for v in (shape.vertices or [])]
             kind = shape.type[0]
-            if kind == fitz.PDF_ANNOT_LINE and len(verts) >= 2:
+            if kind == fitz.PDF_ANNOT_POLY_LINE and len(verts) == 8:
+                # a drawn-head measurement: the measured points are fixed
+                # positions in the traced path, not its first and last vertex
+                i, j = ARROW_SHAFT_INDICES
+                a_pt, b_pt = verts[i], verts[j]
+                text = format_length(point_distance(a_pt, b_pt), scale, unit)
+                content = "Distance: " + text
+                centre = ((a_pt[0] + b_pt[0]) / 2, (a_pt[1] + b_pt[1]) / 2)
+            elif kind == fitz.PDF_ANNOT_LINE and len(verts) >= 2:
                 text = format_length(point_distance(verts[0], verts[-1]),
                                      scale, unit)
                 content = "Distance: " + text
@@ -3390,11 +3462,20 @@ class PdfDocument:
         dist = point_distance((a.x, a.y), (b.x, b.y))
         scale, unit = self.page_scale(page_index)
         label = format_length(dist, scale, unit)
-        ln = page.add_line_annot(a, b)
         col = self.measure_color or (0.85, 0.1, 0.1)
+        if self.measure_ends in ("open", "arrows"):
+            # Heads drawn as geometry, so their size is ours to choose rather
+            # than whatever the viewer derives from the line width.
+            verts = arrow_polyline_points(
+                (a.x, a.y), (b.x, b.y),
+                measure_end_size_pts(self.measure_end_size))
+            ln = page.add_polyline_annot([fitz.Point(v) for v in verts])
+        else:
+            ln = page.add_line_annot(a, b)
         ln.set_colors(stroke=col)
-        ln.set_border(width=1.5)
-        if self.measure_ends and self.measure_ends != "none":
+        ln.set_border(width=measure_border_width(self.measure_weight))
+        if self.measure_ends and self.measure_ends not in ("none", "open",
+                                                           "arrows"):
             try:
                 ln.set_line_ends(*measure_line_ends(self.measure_ends))
             except Exception:
@@ -5479,15 +5560,17 @@ class PageView(QGraphicsView):
             if self.tool == "replaceimg":
                 self._replace_image(sp)
                 return
-            if self.tool in ("calibrate", "measure", "line", "arrow"):
+            if self.tool in ("calibrate", "measure"):
+                # Begin the pending line immediately, with the end handle already
+                # under the cursor, so the chosen end style is on screen while
+                # you place it rather than appearing once you let go.
+                self._start_pending(sp)
+                return
+            if self.tool in ("line", "arrow"):
                 self._line_origin = sp
                 self._line_item = QGraphicsLineItem()
-                if self.tool in ("line", "arrow"):
-                    self._line_item.setPen(QPen(QColor.fromRgbF(*self.annot_color),
-                                                max(self.annot_width, 1.5) * self.zoom))
-                else:
-                    self._line_item.setPen(
-                        QPen(self._measure_qcolor((200, 0, 0)), 2))
+                self._line_item.setPen(QPen(QColor.fromRgbF(*self.annot_color),
+                                            max(self.annot_width, 1.5) * self.zoom))
                 self.scene().addItem(self._line_item)
                 return
             if self.tool == "area":
@@ -5665,6 +5748,9 @@ class PageView(QGraphicsView):
             return
         if self._pending_drag is not None:
             self._pending_drag = None
+            if self._pending_too_short():
+                self._clear_pending()
+                return
             self._update_pending()
             return
         if self._line_item is not None:
@@ -5673,13 +5759,7 @@ class PageView(QGraphicsView):
                 end = self._constrain45(origin, end)
             self.scene().removeItem(self._line_item)
             self._line_item = None
-            if self.tool in ("calibrate", "measure"):
-                # Hold it on screen so the endpoints can be checked and nudged.
-                # Typing a real length for a line you can no longer see is how a
-                # calibration ends up quietly wrong.
-                self._begin_pending(origin, end)
-            else:
-                self._finish_line(origin, end)
+            self._finish_line(origin, end)
             return
         if self._ink_points is not None:
             pts, page_idx = self._ink_points, self._ink_page
@@ -5711,6 +5791,21 @@ class PageView(QGraphicsView):
 
     _PENDING_R = 5.0        # handle radius, in screen pixels
 
+    def _start_pending(self, origin):
+        """Begin a calibrate/measure line, already dragging its far end."""
+        page_idx, _item = self._page_at(origin)
+        if page_idx is None:
+            return
+        self._clear_pending(silent=True)
+        self._pending = {"origin": origin, "end": origin, "page": page_idx}
+        col = self._measure_qcolor((200, 0, 0))
+        line = QGraphicsLineItem(QLineF(origin, origin))
+        line.setPen(QPen(col, 2))
+        self.scene().addItem(line)
+        self._pending_items = [line]
+        self._pending_drag = "end"
+        self._update_pending()
+
     def _begin_pending(self, origin, end):
         page_idx, page_item = self._page_at(origin)
         if page_idx is None:
@@ -5726,14 +5821,18 @@ class PageView(QGraphicsView):
         line.setPen(QPen(col, 2))
         self.scene().addItem(line)
         self._pending_items = [line]
-        for _ in range(2):
-            h = QGraphicsEllipseItem()
-            h.setBrush(QColor(255, 255, 255))
-            h.setPen(QPen(col, 2))
-            h.setZValue(line.zValue() + 1)
-            self.scene().addItem(h)
-            self._pending_items.append(h)
         self._update_pending()
+
+    def _pending_too_short(self):
+        """True when the pending line is a stray click rather than a drag."""
+        if not self._pending:
+            return True
+        page_idx, page_item = self._page_at(self._pending["origin"])
+        if page_idx is None:
+            return True
+        p1 = self._scene_to_pdf(page_item, self._pending["origin"])
+        p2 = self._scene_to_pdf(page_item, self._pending["end"])
+        return point_distance((p1.x, p1.y), (p2.x, p2.y)) < 2
 
     def _pending_length(self):
         """The live length of the pending line, formatted for this page."""
@@ -5750,27 +5849,133 @@ class PageView(QGraphicsView):
         scale, unit = self.doc.page_scale(page_idx)
         return format_length(dist, scale, unit)
 
+    def _end_style(self):
+        """The end style this pending line should be drawn with.
+
+        Calibration uses the same style as measuring. Lining a scale line up
+        with a known dimension is the most precision-critical thing in the
+        app - if arrows are what makes an endpoint easy to place, that is
+        exactly where they are wanted.
+        """
+        return getattr(self.doc, "measure_ends", "none") or "none"
+
+    def _make_end_item(self, pt, towards, style, col, r, lw=2.0):
+        """One end marker, drawn the way the committed annotation will be.
+
+        The handles ARE the preview: if you pick arrows because you are lining
+        an endpoint up precisely, the arrow has to be on screen while you are
+        still placing it, not only after you accept.
+        """
+        dx, dy = pt.x() - towards.x(), pt.y() - towards.y()
+        ln = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / ln, dy / ln
+        px, py = -uy, ux
+        if style in ("open", "arrows", "closed"):
+            # The TIP sits exactly on the measured point and the head runs BACK
+            # along the line. An arrowhead that overshoots the endpoint is worse
+            # than no arrowhead: it is the thing you align against.
+            tip = QPointF(pt.x(), pt.y())
+            b1 = QPointF(pt.x() - ux * r + px * r * 0.42,
+                         pt.y() - uy * r + py * r * 0.42)
+            b2 = QPointF(pt.x() - ux * r - px * r * 0.42,
+                         pt.y() - uy * r - py * r * 0.42)
+            if style == "closed":
+                it = QGraphicsPolygonItem(QPolygonF([tip, b1, b2]))
+                it.setBrush(col)
+                it.setPen(QPen(col, lw))
+                return it
+            # open: a bare V. A polygon would close itself back across the
+            # mouth and draw a triangle, so this is an explicitly open path.
+            path = QPainterPath(b1)
+            path.lineTo(tip)
+            path.lineTo(b2)
+            it = QGraphicsPathItem(path)
+            it.setBrush(Qt.NoBrush)
+            pen = QPen(col, lw)
+            pen.setJoinStyle(Qt.MiterJoin)
+            pen.setCapStyle(Qt.RoundCap)
+            it.setPen(pen)
+            return it
+        if style == "ticks":
+            t = r * 0.6
+            a = QPointF(pt.x() + (px + ux) * t, pt.y() + (py + uy) * t)
+            b = QPointF(pt.x() - (px + ux) * t, pt.y() - (py + uy) * t)
+            it = QGraphicsLineItem(QLineF(a, b))
+            it.setPen(QPen(col, lw))
+            return it
+        dr = r * 0.5
+        it = QGraphicsEllipseItem(pt.x() - dr, pt.y() - dr, dr * 2, dr * 2)
+        it.setBrush(col if style == "dots" else QColor(255, 255, 255))
+        it.setPen(QPen(col, lw))
+        return it
+
     def _update_pending(self):
         if not self._pending or not self._pending_items:
             return
         o, e = self._pending["origin"], self._pending["end"]
-        self._pending_items[0].setLine(QLineF(o, e))
-        r = self._PENDING_R / max(self.zoom, 0.05)
-        for h, pt in zip(self._pending_items[1:], (o, e)):
-            h.setRect(pt.x() - r, pt.y() - r, r * 2, r * 2)
+        line = self._pending_items[0]
+        line.setLine(QLineF(o, e))
+        for it in self._pending_items[1:]:
+            try:
+                self.scene().removeItem(it)
+            except Exception:
+                pass
+        del self._pending_items[1:]
+        weight = getattr(self.doc, "measure_weight", "normal")
+        lw_pts = measure_border_width(weight)
+        z = max(self.zoom, 0.05)
+        # Scene units are screen pixels, so a width in PDF points is MULTIPLIED
+        # by the zoom - the same conversion the Line/Arrow tool already uses.
+        lw = lw_pts * z                      # pen width, in scene units
+        # The head is drawn with the line's own pen width, so a thin line keeps
+        # a thin head. Its LENGTH comes from the arrowhead-size setting for the
+        # open V, which JustPages draws itself; the other styles are PDF symbols
+        # sized by the viewer from the line weight, so the preview matches that.
+        style_now = self._end_style()
+        if style_now in ("open", "arrows"):
+            r = measure_end_size_pts(
+                getattr(self.doc, "measure_end_size", "normal")) * z
+        else:
+            r = lw_pts * 5.0 * z
+        line.setPen(QPen(self._measure_qcolor((200, 0, 0)), lw))
+        style = self._end_style()
+        col = self._measure_qcolor((200, 0, 0))
+        for pt, towards in ((o, e), (e, o)):
+            it = self._make_end_item(pt, towards, style, col, r, lw)
+            it.setZValue(line.zValue() + 1)
+            self.scene().addItem(it)
+            self._pending_items.append(it)
         what = "Scale line" if self.tool == "calibrate" else "Measurement"
         self._status(f"{what}: {self._pending_length()} \u2014 drag either end to "
                      "adjust, Enter or double-click to accept, Esc to cancel")
 
     def _pending_handle_at(self, sp):
+        """Which endpoint, if any, the user is reaching for.
+
+        Tested against the drawn glyph as well as the point itself: an arrow
+        head sits BEHIND its endpoint, so a grab zone centred on the point
+        alone misses the thing actually on screen.
+        """
         if not self._pending:
             return None
-        r = (self._PENDING_R * 2.0) / max(self.zoom, 0.05)
+        ends = self._pending_items[1:]
+        for name, it in zip(("origin", "end"), ends):
+            try:
+                if it.contains(it.mapFromScene(sp)):
+                    return name
+            except Exception:
+                pass
+        # a grab zone of at least a few screen pixels, however thin the line
+        r = max(10.0, measure_border_width(
+            getattr(self.doc, "measure_weight", "normal")) * 6.0
+            * max(self.zoom, 0.05))
+        best, best_d = None, r * r
         for name in ("origin", "end"):
             pt = self._pending[name]
-            if (sp.x() - pt.x()) ** 2 + (sp.y() - pt.y()) ** 2 <= r * r:
-                return name
-        return None
+            d = (sp.x() - pt.x()) ** 2 + (sp.y() - pt.y()) ** 2
+            if d <= best_d:
+                best, best_d = name, d
+        return best
 
     def _clear_pending(self, silent=False):
         for it in self._pending_items:
@@ -6469,8 +6674,16 @@ class MainWindow(QMainWindow):
         self._measure_label_scale = float(
             self._settings.get("measure_label_scale", 1.0) or 1.0)
         self._measure_ends = self._settings.get("measure_ends", "none")
+        if self._measure_ends == "arrows":
+            self._measure_ends = "open"     # the name this setting used to use
         if self._measure_ends not in MEASURE_END_STYLES:
             self._measure_ends = "none"
+        self._measure_weight = self._settings.get("measure_weight", "normal")
+        if self._measure_weight not in MEASURE_WEIGHTS:
+            self._measure_weight = "normal"
+        self._measure_end_size = self._settings.get("measure_end_size", "normal")
+        if self._measure_end_size not in MEASURE_END_SIZES:
+            self._measure_end_size = "normal"
         mc = self._settings.get("measure_color")
         self._measure_color = tuple(mc) if isinstance(mc, (list, tuple)) \
             and len(mc) == 3 else None
@@ -6993,7 +7206,9 @@ class MainWindow(QMainWindow):
             sizem.addAction(a)
         endm = constrm.addMenu("Measurement Line Ends")
         self._ends_group = QActionGroup(self)
-        for lbl, key in (("Plain line", "none"), ("Arrows", "arrows"),
+        for lbl, key in (("Plain line", "none"),
+                         ("Arrow (open V)", "open"),
+                         ("Arrow (filled triangle)", "closed"),
                          ("Dots", "dots"), ("Ticks", "ticks")):
             a = QAction(lbl, self)
             a.setCheckable(True)
@@ -7002,6 +7217,28 @@ class MainWindow(QMainWindow):
                 lambda checked=False, k=key: self._set_measure_ends(k))
             self._ends_group.addAction(a)
             endm.addAction(a)
+        esm = constrm.addMenu("Arrowhead Size")
+        self._endsize_group = QActionGroup(self)
+        for lbl, key in (("Small", "small"), ("Normal", "normal"),
+                         ("Large", "large"), ("Huge", "huge")):
+            a = QAction(lbl, self)
+            a.setCheckable(True)
+            a.setChecked(self._measure_end_size == key)
+            a.triggered.connect(
+                lambda checked=False, k=key: self._set_measure_end_size(k))
+            self._endsize_group.addAction(a)
+            esm.addAction(a)
+        wm = constrm.addMenu("Measurement Line Weight")
+        self._weight_group = QActionGroup(self)
+        for lbl, key in (("Thin", "thin"), ("Normal", "normal"),
+                         ("Thick", "thick"), ("Extra thick", "extra")):
+            a = QAction(lbl, self)
+            a.setCheckable(True)
+            a.setChecked(self._measure_weight == key)
+            a.triggered.connect(
+                lambda checked=False, k=key: self._set_measure_weight(k))
+            self._weight_group.addAction(a)
+            wm.addAction(a)
         a_mcol = QAction("Measurement Colour\u2026", self)
         a_mcol.triggered.connect(self._choose_measure_color)
         constrm.addAction(a_mcol)
@@ -7096,6 +7333,8 @@ class MainWindow(QMainWindow):
             d.label_scale = self._measure_label_scale
             d.measure_color = self._measure_color
             d.measure_ends = self._measure_ends
+            d.measure_weight = self._measure_weight
+            d.measure_end_size = self._measure_end_size
 
     def _set_measure_label_scale(self, mult):
         self._measure_label_scale = float(mult)
@@ -7126,6 +7365,26 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             "Measurement line ends set \u2014 applies to new distance measurements",
             4000)
+
+    def _set_measure_end_size(self, size):
+        self._measure_end_size = size if size in MEASURE_END_SIZES else "normal"
+        self._settings["measure_end_size"] = self._measure_end_size
+        self._save_settings()
+        self._apply_measure_prefs()
+        self.statusBar().showMessage(
+            "Arrowhead size set \u2014 applies to the open-V style, which "
+            "JustPages draws itself; the other styles are sized by the line "
+            "weight, because PDF gives their symbols no size of their own",
+            6000)
+
+    def _set_measure_weight(self, weight):
+        self._measure_weight = weight if weight in MEASURE_WEIGHTS else "normal"
+        self._settings["measure_weight"] = self._measure_weight
+        self._save_settings()
+        self._apply_measure_prefs()
+        self.statusBar().showMessage(
+            "Measurement line weight set \u2014 this also sizes the arrowheads, "
+            "since a PDF line end takes its size from the line", 5000)
 
     def _set_measure_color(self, rgb):
         self._measure_color = rgb

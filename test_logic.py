@@ -229,9 +229,24 @@ import fitz as _fitz
 
 check("ends default to none",
       main.measure_line_ends("none"), (_fitz.PDF_ANNOT_LE_NONE, _fitz.PDF_ANNOT_LE_NONE))
-check("ends arrows",
+check("ends open arrow is a V",
+      main.measure_line_ends("open"),
+      (_fitz.PDF_ANNOT_LE_OPEN_ARROW, _fitz.PDF_ANNOT_LE_OPEN_ARROW))
+check("ends closed arrow is a filled triangle",
+      main.measure_line_ends("closed"),
+      (_fitz.PDF_ANNOT_LE_CLOSED_ARROW, _fitz.PDF_ANNOT_LE_CLOSED_ARROW))
+check("ends legacy 'arrows' still means the open V",
       main.measure_line_ends("arrows"),
       (_fitz.PDF_ANNOT_LE_OPEN_ARROW, _fitz.PDF_ANNOT_LE_OPEN_ARROW))
+
+# line weight, which is what actually scales a PDF line-end symbol
+check("weight thin", main.measure_border_width("thin"), 1.0)
+check("weight normal", main.measure_border_width("normal"), 1.5)
+check("weight thick", main.measure_border_width("thick"), 2.5)
+check("weight extra", main.measure_border_width("extra"), 4.0)
+check("weight unknown falls back to normal",
+      main.measure_border_width("enormous"), 1.5)
+check("weight None falls back to normal", main.measure_border_width(None), 1.5)
 check("ends dots",
       main.measure_line_ends("dots"),
       (_fitz.PDF_ANNOT_LE_CIRCLE, _fitz.PDF_ANNOT_LE_CIRCLE))
@@ -244,6 +259,24 @@ check("ends unknown falls back to none",
 check("ends None falls back to none",
       main.measure_line_ends(None),
       (_fitz.PDF_ANNOT_LE_NONE, _fitz.PDF_ANNOT_LE_NONE))
+
+# ---- custom arrowheads drawn as geometry, independent of line weight ----
+check("end size small", main.measure_end_size_pts("small"), 4.0)
+check("end size normal", main.measure_end_size_pts("normal"), 7.0)
+check("end size large", main.measure_end_size_pts("large"), 11.0)
+check("end size huge", main.measure_end_size_pts("huge"), 16.0)
+check("end size unknown falls back", main.measure_end_size_pts("gigantic"), 7.0)
+
+_pts = main.arrow_polyline_points((0.0, 0.0), (100.0, 0.0), 10.0)
+check("arrow polyline has 8 vertices", len(_pts), 8)
+check("arrow polyline traces head, shaft, head",
+      [(round(x, 2), round(y, 2)) for x, y in _pts],
+      [(10.0, 4.2), (0.0, 0.0), (10.0, -4.2), (0.0, 0.0),
+       (100.0, 0.0), (90.0, 4.2), (100.0, 0.0), (90.0, -4.2)])
+check("arrow polyline tips are the measured points",
+      (_pts[1], _pts[4]), ((0.0, 0.0), (100.0, 0.0)))
+_v = main.arrow_polyline_points((10.0, 10.0), (10.0, 10.0), 8.0)
+check("arrow polyline survives a zero-length line", len(_v), 8)
 
 print()
 if _fails:
