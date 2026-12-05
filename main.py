@@ -583,6 +583,22 @@ def polygon_area(points):
     return abs(total) / 2.0
 
 
+def label_font_size(page_height, multiplier=1.0):
+    """Font size for a measurement label, in points, sized to the sheet.
+
+    A fixed 9pt is legible on a letter page and microscopic on an ARCH D
+    drawing, which is the size that actually gets measured. 792/88 = 9, so a
+    letter page keeps exactly what it had; a 2592pt sheet gets ~29.5pt.
+    Clamped so a thumbnail-sized or wall-sized page still produces something
+    sane. The label is a real annotation, so this is also what prints.
+    """
+    try:
+        fs = (float(page_height) / 88.0) * float(multiplier)
+    except (TypeError, ValueError):
+        return 9.0
+    return max(6.0, min(72.0, fs))
+
+
 def format_length(pts, scale, unit):
     """A length for display. Uncalibrated falls back to true PDF inches."""
     if scale:
@@ -1104,6 +1120,8 @@ class PdfDocument:
         self.pin_counter = 0   # numbered issue pins, restored from the document
         self._takeoff_meta = empty_takeoff_meta()
         self.meta_writable = True   # False when the catalog cannot be written
+        self.label_scale = 1.0      # user multiplier for measurement label size
+        self.measure_color = None   # None = each measurement's own default colour
 
     def open(self, path, password=None):
         ext = os.path.splitext(path)[1].lower()
@@ -1919,12 +1937,16 @@ class PdfDocument:
             return xref
         if snapshot:
             self._snapshot()
+        parsed = parse_measure_subject((a.info or {}).get("subject"))
         if a.type[0] in self._VERTEX:
             xref = self._rebuild_vertex_annot(page, a, new)
         else:
             a.set_rect(new)
             a.update()      # a bare update keeps a text box's font and colours
         self.dirty = True
+        if parsed and parsed[0] == "m":
+            # the shape moved, so its printed value is now wrong
+            self.refresh_measurement_labels(page_index)
         return xref
 
     def delete_object(self, page_index, xref, snapshot=True):
@@ -3186,6 +3208,82 @@ class PdfDocument:
     def _fmt_area(self, pts2):
         return format_area(pts2, self.scale, self.unit)
 
+    def refresh_measurement_labels(self, page_index):
+        """Rewrite the printed value of every marked measurement on a page.
+
+        Called after a page is recalibrated and after a measurement is moved,
+        so the number drawn on the sheet never disagrees with the geometry it
+        describes. Annotations with no marker - everything measured before
+        this version - are left exactly as they are.
+
+        Returns how many labels changed.
+        """
+        if not self.doc:
+            return 0
+        try:
+            page = self.doc[page_index]
+        except Exception:
+            return 0
+        scale, unit = self.page_scale(page_index)
+        shapes, labels = {}, {}
+        for a in page.annots():
+            parsed = parse_measure_subject((a.info or {}).get("subject"))
+            if not parsed:
+                continue
+            role, mkey, _ = parsed
+            (shapes if role == "m" else labels)[mkey] = a
+        changed = 0
+        for mkey, shape in shapes.items():
+            label = labels.get(mkey)
+            if label is None:
+                continue
+            verts = [(v[0], v[1]) for v in (shape.vertices or [])]
+            kind = shape.type[0]
+            if kind == fitz.PDF_ANNOT_LINE and len(verts) >= 2:
+                text = format_length(point_distance(verts[0], verts[-1]),
+                                     scale, unit)
+                content = "Distance: " + text
+                centre = ((verts[0][0] + verts[-1][0]) / 2,
+                          (verts[0][1] + verts[-1][1]) / 2)
+            elif kind == fitz.PDF_ANNOT_POLYGON and len(verts) >= 3:
+                text = format_area(polygon_area(verts), scale, unit)
+                content = "Area: " + text
+                centre = (sum(v[0] for v in verts) / len(verts),
+                          sum(v[1] for v in verts) / len(verts))
+            else:
+                continue
+            # The label follows the shape, not just the shape's value: dragging
+            # a measurement across the page must not leave its number behind.
+            try:
+                fs, want = self._label_rect(page, centre, text)
+            except Exception:
+                continue
+            same_text = (label.info or {}).get("content") == text
+            if same_text and fitz.Rect(label.rect).round() == want.round():
+                continue
+            try:
+                label.set_rect(want)
+                try:
+                    label.update(fontsize=fs)
+                except Exception:
+                    pass
+                linfo = dict(label.info or {})
+                linfo["content"] = text
+                linfo["subject"] = encode_measure_subject("l", mkey)
+                label.set_info(linfo)
+                label.update()
+                sinfo = dict(shape.info or {})
+                sinfo["content"] = content
+                sinfo["subject"] = encode_measure_subject("m", mkey)
+                shape.set_info(sinfo)
+                shape.update()
+                changed += 1
+            except Exception:
+                continue
+        if changed:
+            self.dirty = True
+        return changed
+
     def measure_distance(self, page_index, p1, p2):
         self._snapshot()
         page = self.doc[page_index]
@@ -3194,12 +3292,15 @@ class PdfDocument:
         scale, unit = self.page_scale(page_index)
         label = format_length(dist, scale, unit)
         ln = page.add_line_annot(a, b)
-        ln.set_colors(stroke=(0.85, 0.1, 0.1))
+        col = self.measure_color or (0.85, 0.1, 0.1)
+        ln.set_colors(stroke=col)
         ln.set_border(width=1.5)
-        ln.set_info(content=f"Distance: {label}")
+        mkey = os.urandom(4).hex()
+        ln.set_info({"content": f"Distance: {label}",
+                     "subject": encode_measure_subject("m", mkey)})
         ln.update()
         mid = fitz.Point((a.x + b.x) / 2, (a.y + b.y) / 2)
-        self._label(page, mid, label, (0.85, 0.1, 0.1))
+        self._label(page, mid, label, col, mkey)
         self.dirty = True
         return label
 
@@ -3211,24 +3312,46 @@ class PdfDocument:
         scale, unit = self.page_scale(page_index)
         label = format_area(area, scale, unit)
         poly = page.add_polygon_annot(pts)
-        poly.set_colors(stroke=(0.1, 0.4, 0.8), fill=(0.1, 0.4, 0.8))
+        col = self.measure_color or (0.1, 0.4, 0.8)
+        poly.set_colors(stroke=col, fill=col)
         poly.set_opacity(0.25)
         poly.set_border(width=1.5)
-        poly.set_info(content=f"Area: {label}")
+        mkey = os.urandom(4).hex()
+        poly.set_info({"content": f"Area: {label}",
+                       "subject": encode_measure_subject("m", mkey)})
         poly.update()
         cx = sum(p.x for p in pts) / len(pts)
         cy = sum(p.y for p in pts) / len(pts)
-        self._label(page, fitz.Point(cx, cy), label, (0.1, 0.4, 0.8))
+        self._label(page, fitz.Point(cx, cy), label, col, mkey)
         self.dirty = True
         return label
 
-    def _label(self, page, point, text, color):
-        w = max(48, 7 * len(text))
+    def _label_metrics(self, page, text):
+        """(fontsize, half-width, half-height) for a label box, sized to the sheet.
+
+        One place, so a label created today and a label rewritten tomorrow are
+        the same size. At 9pt this reproduces the original 48/7-per-character
+        box exactly.
+        """
+        fs = label_font_size(page.rect.height, self.label_scale)
+        half_w = max(5.3 * fs, 0.78 * fs * len(text)) / 2
+        return fs, half_w, fs
+
+    def _label_rect(self, page, point, text):
+        fs, half_w, half_h = self._label_metrics(page, text)
         v = self._to_vis(page, fitz.Point(point))
-        rect = self._to_page(page, fitz.Rect(v.x - w / 2, v.y - 9, v.x + w / 2, v.y + 9))
-        ft = page.add_freetext_annot(rect, text, fontsize=9,
+        return fs, self._to_page(page, fitz.Rect(v.x - half_w, v.y - half_h,
+                                                 v.x + half_w, v.y + half_h))
+
+    def _label(self, page, point, text, color, mkey=None):
+        fs, rect = self._label_rect(page, point, text)
+        ft = page.add_freetext_annot(rect, text, fontsize=fs,
                                      text_color=(1, 1, 1), fill_color=color,
                                      align=1, rotate=page.rotation)
+        if mkey:
+            info = dict(ft.info or {})
+            info["subject"] = encode_measure_subject("l", mkey)
+            ft.set_info(info)
         ft.update()
 
     def add_issue_pin(self, page_index, point, text):
@@ -4325,6 +4448,16 @@ class PageView(QGraphicsView):
         pix.setDevicePixelRatio(dpr)
         return pix
 
+    def _measure_qcolor(self, fallback):
+        """Colour for a measurement preview, honouring the user's choice.
+
+        The preview has to match what gets drawn, or picking a colour that
+        stands out against the drawing still leaves you dragging an invisible
+        line to place it.
+        """
+        col = getattr(self.doc, "measure_color", None) if self.doc else None
+        return QColor.fromRgbF(*col) if col else QColor(*fallback)
+
     def relayout(self):
         """Render every page and stack them vertically in the scene."""
         if getattr(self, "_text_editor", None) is not None:
@@ -5230,7 +5363,8 @@ class PageView(QGraphicsView):
                     self._line_item.setPen(QPen(QColor.fromRgbF(*self.annot_color),
                                                 max(self.annot_width, 1.5) * self.zoom))
                 else:
-                    self._line_item.setPen(QPen(QColor(200, 0, 0), 2))
+                    self._line_item.setPen(
+                        QPen(self._measure_qcolor((200, 0, 0)), 2))
                 self.scene().addItem(self._line_item)
                 return
             if self.tool == "area":
@@ -5459,12 +5593,18 @@ class PageView(QGraphicsView):
             if not ok or not unit.strip():
                 return
             self.doc.set_calibration(page_idx, dist, length, unit.strip())
+            redrawn = self.doc.refresh_measurement_labels(page_idx)
+            if redrawn:
+                self._rerender_page(page_idx)
+                self.documentChanged.emit()
             note = ("" if self.doc.meta_writable
                     else "  (this document can't be written, so the scale "
                          "applies to this session only)")
+            updated = (f", {redrawn} measurement label"
+                       f"{'' if redrawn == 1 else 's'} updated") if redrawn else ""
             self.window().statusBar().showMessage(
                 f"Page {page_idx + 1} calibrated: 1 pt = "
-                f"{self.doc.scale:.4f} {unit.strip()}{note}", 6000)
+                f"{self.doc.scale:.4f} {unit.strip()}{updated}{note}", 6000)
         else:  # measure
             label = self.doc.measure_distance(page_idx, (p1.x, p1.y), (p2.x, p2.y))
             self._rerender_page(page_idx)
@@ -5481,18 +5621,20 @@ class PageView(QGraphicsView):
             return          # keep the polygon on one page
         self._area_pts.append(sp)
         dot = QGraphicsEllipseItem(sp.x() - 3, sp.y() - 3, 6, 6)
-        dot.setBrush(QColor(0, 90, 200))
+        dot.setBrush(self._measure_qcolor((0, 90, 200)))
         dot.setPen(QPen(QColor(255, 255, 255)))
         self.scene().addItem(dot)
         self._area_items.append(dot)
         if len(self._area_pts) >= 2:
             seg = QGraphicsLineItem(QLineF(self._area_pts[-2], self._area_pts[-1]))
-            seg.setPen(QPen(QColor(0, 90, 200), 2))
+            seg.setPen(QPen(self._measure_qcolor((0, 90, 200)), 2))
             self.scene().addItem(seg)
             self._area_items.append(seg)
         if self._area_preview is None:
             self._area_preview = QGraphicsLineItem()
-            self._area_preview.setPen(QPen(QColor(0, 90, 200, 120), 1, Qt.DashLine))
+            ghost = self._measure_qcolor((0, 90, 200))
+            ghost.setAlpha(120)
+            self._area_preview.setPen(QPen(ghost, 1, Qt.DashLine))
             self.scene().addItem(self._area_preview)
 
     def _finish_area(self):
@@ -6091,6 +6233,11 @@ class MainWindow(QMainWindow):
         self._open_in_new_window = bool(self._settings.get("open_in_new_window", False))
         self._confirm_close = bool(self._settings.get("confirm_close", True))
         self._print_in_tabbar = bool(self._settings.get("print_in_tabbar", False))
+        self._measure_label_scale = float(
+            self._settings.get("measure_label_scale", 1.0) or 1.0)
+        mc = self._settings.get("measure_color")
+        self._measure_color = tuple(mc) if isinstance(mc, (list, tuple)) \
+            and len(mc) == 3 else None
         self._maps_provider = maps_provider(
             self._settings.get("maps_provider", MAPS_DEFAULT))[0]
         self._doc_state = self._settings.get("doc_state", {})
@@ -6588,6 +6735,24 @@ class MainWindow(QMainWindow):
         a_cal0 = QAction("Clear Calibration", self)
         a_cal0.triggered.connect(self.clear_calibration_cmd)
         constrm.addAction(a_cal0)
+        constrm.addSeparator()
+        sizem = constrm.addMenu("Measurement Label Size")
+        self._label_size_group = QActionGroup(self)
+        for lbl, mult in (("Small", 0.75), ("Normal", 1.0),
+                          ("Large", 1.5), ("Extra Large", 2.0)):
+            a = QAction(lbl, self)
+            a.setCheckable(True)
+            a.setChecked(abs(self._measure_label_scale - mult) < 0.01)
+            a.triggered.connect(
+                lambda checked=False, m=mult: self._set_measure_label_scale(m))
+            self._label_size_group.addAction(a)
+            sizem.addAction(a)
+        a_mcol = QAction("Measurement Colour\u2026", self)
+        a_mcol.triggered.connect(self._choose_measure_color)
+        constrm.addAction(a_mcol)
+        a_mcol0 = QAction("Reset Measurement Colour", self)
+        a_mcol0.triggered.connect(lambda: self._set_measure_color(None))
+        constrm.addAction(a_mcol0)
 
         helpm = mb.addMenu("&Help")
         a_unlock = QAction("Unlock JustPages…", self)
@@ -6665,6 +6830,54 @@ class MainWindow(QMainWindow):
         if not ok or not text.strip():
             return
         self._choose_stamp(text.strip().upper())
+
+    def _apply_measure_prefs(self, doc=None):
+        """Push the measurement appearance preferences onto open documents."""
+        docs = [doc] if doc is not None else [
+            self.tabs.widget(i).doc for i in range(self.tabs.count())]
+        for d in docs:
+            if d is None:
+                continue
+            d.label_scale = self._measure_label_scale
+            d.measure_color = self._measure_color
+
+    def _set_measure_label_scale(self, mult):
+        self._measure_label_scale = float(mult)
+        self._settings["measure_label_scale"] = self._measure_label_scale
+        self._save_settings()
+        self._apply_measure_prefs()
+        # existing labels are resized in place, so the change is visible at once
+        v = self.current_view()
+        doc = self.current_doc()
+        redrawn = 0
+        if v and doc and doc.doc:
+            for i in range(doc.page_count):
+                redrawn += doc.refresh_measurement_labels(i)
+            if redrawn:
+                v.relayout()
+                v.documentChanged.emit()
+        self.statusBar().showMessage(
+            "Measurement label size set"
+            + (f" \u2014 {redrawn} label{'' if redrawn == 1 else 's'} resized"
+               if redrawn else ""), 4000)
+
+    def _set_measure_color(self, rgb):
+        self._measure_color = rgb
+        self._settings["measure_color"] = list(rgb) if rgb else None
+        self._save_settings()
+        self._apply_measure_prefs()
+        self.statusBar().showMessage(
+            "Measurement colour set \u2014 it applies to new measurements"
+            if rgb else
+            "Measurement colour reset to the defaults (red for distance, "
+            "blue for area)", 5000)
+
+    def _choose_measure_color(self):
+        cur = self._measure_color or (0.85, 0.1, 0.1)
+        col = QColorDialog.getColor(QColor.fromRgbF(*cur), self,
+                                    "Measurement colour")
+        if col.isValid():
+            self._set_measure_color((col.redF(), col.greenF(), col.blueF()))
 
     def clear_calibration_cmd(self):
         doc = self.current_doc()
@@ -8437,6 +8650,7 @@ class MainWindow(QMainWindow):
             win.open_file(path, force_here=True)
             return
         doc = PdfDocument()
+        self._apply_measure_prefs(doc)
         password = None
         while True:
             try:

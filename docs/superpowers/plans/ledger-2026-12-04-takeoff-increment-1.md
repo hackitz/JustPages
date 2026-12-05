@@ -72,3 +72,35 @@ Deviation: set_calibration was edited to call encode_page_scale before that func
 tests were written. The functions themselves did not exist at that point, so the covering
 run was still a genuine RED, but the call site went in first and is recorded here rather
 than glossed.
+
+Task 5: complete (measure_distance/measure_area stamp a shared id into both halves via
+_label(..., mkey); refresh_measurement_labels(page_index); hooks in the calibrate path and
+move_resize_object; label_font_size + _label_metrics/_label_rect; measurement colour).
+GREEN watched: `python test_logic.py` -> 70 cases, all passed.
+Manual, watched by Kev: recalibration rewrites printed numbers and reports the count; a
+moved measurement takes its number with it and updates it; undo restores both; older
+unmarked measurements are left alone and nothing crashes; label size follows the sheet and
+the Large setting resizes existing labels in place; measurement colour applies to line,
+label and - after a follow-up - the drag previews too.
+
+Ruling (scope): three defects found by using the feature were fixed inside this increment
+rather than deferred, because each one blocks the feature being usable on a real drawing.
+(a) The label was a fixed 9pt, legible on a letter page and microscopic on an ARCH D sheet.
+    Now sized from the page height (792/88 = 9, so letter pages are unchanged) with a
+    Small/Normal/Large/Extra Large multiplier persisted in settings.
+(b) Measurement colour was hardcoded red for distance, blue for area - invisible on a
+    drawing with a red wall. Now a persisted setting, defaulting to the old colours.
+(c) The drag previews for calibrate, measure and area were separately hardcoded, so a
+    chosen colour still left you dragging an invisible line. They follow the setting now.
+Cost if wrong: increment 1 is larger than planned and carries UI the design did not
+describe. Each is small, settings-backed and reversible.
+
+Ruling (not fixed, Kev's call pending): the label can still be dragged on its own, and the
+next refresh recentres it on its shape. The two coherent rules - label pinned to the shape,
+or label nudgeable and left where it is put - were put to Kev; he has not chosen. Until he
+does, pinned is the behaviour. Cost if wrong: on a dense drawing a number can sit over
+linework with no way to move it aside permanently.
+
+Note for Increment 2: measurements made before this version carry no marker, so they are
+neither resized nor rewritten nor counted. Adopting them by proximity is possible and is
+guesswork by nature; the panel's "Unlabelled" group is the honest place to surface them.

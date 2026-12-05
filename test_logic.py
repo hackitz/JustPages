@@ -182,6 +182,16 @@ check("page scale junk", main.decode_page_scale("(not base64!!)"), None)
 check("page scale null", main.decode_page_scale("null"), None)
 check("page scale none", main.decode_page_scale(None), None)
 
+# ---- takeoff: measurement label size scales with the sheet ----
+check("label size on a letter page is todays 9pt",
+      main.label_font_size(792.0, 1.0), 9.0)
+check("label size on an ARCH D sheet is much bigger",
+      round(main.label_font_size(2592.0, 1.0), 1), 29.5)
+check("label size doubles with the multiplier",
+      main.label_font_size(792.0, 2.0), 18.0)
+check("label size has a floor", main.label_font_size(50.0, 0.1), 6.0)
+check("label size has a ceiling", main.label_font_size(99999.0, 4.0), 72.0)
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))
