@@ -69,7 +69,7 @@ from PySide6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 APP_TITLE = "JustPages — PDF Reader and Editor"
-APP_VERSION = "1.0.14"   # kept in sync with AppxManifest.xml by build-msix.ps1
+APP_VERSION = "1.0.15"   # kept in sync with AppxManifest.xml by build-msix.ps1
 # Where the Corresponding Source for THIS build is published. The AGPL requires
 # that anyone who receives the program can get the matching source, so this must
 # point at a public repository holding the tag for the shipped version.
