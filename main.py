@@ -556,6 +556,59 @@ def decode_takeoff_meta(raw):
         return empty_takeoff_meta()
 
 
+# ---------------------------------------------------------------------------
+# Measurement markers. A measurement is TWO annotations - the Line or Polygon
+# holding the geometry, and the FreeText printing its value - and they have to
+# move, update and delete together, or the drawing ends up showing a number
+# the app no longer believes. Both halves carry a shared id in their Subject.
+# ---------------------------------------------------------------------------
+MEASURE_SUBJECT_TAG = "JP1"
+
+
+def encode_measure_subject(role, mid, label=""):
+    """Subject string marking an annotation as half of a measurement.
+
+    role is "m" for the shape carrying the geometry, "l" for the label that
+    prints its value. Both halves share mid, which is how the pair is found
+    again later.
+    """
+    return "%s|%s|%s|%s" % (MEASURE_SUBJECT_TAG, role, mid, label or "")
+
+
+def parse_measure_subject(subject):
+    """(role, mid, label) for one of ours, None for anything else.
+
+    Split with maxsplit=3 so a label containing the separator - "wall | north"
+    - comes back whole.
+    """
+    if not subject:
+        return None
+    parts = subject.split("|", 3)
+    if len(parts) != 4 or parts[0] != MEASURE_SUBJECT_TAG:
+        return None
+    if parts[1] not in ("m", "l"):
+        return None
+    return (parts[1], parts[2], parts[3])
+
+
+def legacy_measure_kind(content):
+    """Best-effort: spot a measurement made before markers existed.
+
+    Older measurements are only distinguishable by the text measure_distance
+    and measure_area wrote into their content, and the Line/Arrow tool makes
+    the same annotation types. An annotation whose content was edited in
+    another reader will be missed - which is why anything identified this way
+    stays visible and relabellable rather than being silently totalled.
+    """
+    if not content:
+        return None
+    if content.startswith("Distance: "):
+        return "length"
+    if content.startswith("Area: "):
+        return "area"
+    return None
+
+
 def _sign(rec):
     body = json.dumps({k: v for k, v in rec.items() if k != "sig"},
                       separators=(",", ":"), sort_keys=True)

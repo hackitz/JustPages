@@ -134,6 +134,25 @@ check("takeoff meta keyed by xref",
           {"v": 1, "pins": 0, "pages": {"31": {"scale": 2.0, "unit": "mm"}}}))["pages"]),
       ["31"])
 
+# ---- takeoff: subject markers linking a measurement to its label ----
+check("subject round trip shape",
+      main.parse_measure_subject(
+          main.encode_measure_subject("m", "a1b2c3d4", "kitchen floor")),
+      ("m", "a1b2c3d4", "kitchen floor"))
+check("subject round trip label",
+      main.parse_measure_subject(main.encode_measure_subject("l", "a1b2c3d4")),
+      ("l", "a1b2c3d4", ""))
+check("subject label may contain the separator",
+      main.parse_measure_subject(
+          main.encode_measure_subject("m", "a1b2c3d4", "wall | north"))[2],
+      "wall | north")
+check("subject foreign", main.parse_measure_subject("Highlight"), None)
+check("subject none", main.parse_measure_subject(None), None)
+check("legacy distance", main.legacy_measure_kind("Distance: 12.50 ft"), "length")
+check("legacy area", main.legacy_measure_kind("Area: 45.20 ft²"), "area")
+check("legacy arrow is not a measurement", main.legacy_measure_kind("Arrow"), None)
+check("legacy none", main.legacy_measure_kind(None), None)
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))
