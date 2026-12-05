@@ -5690,6 +5690,8 @@ class PageView(QGraphicsView):
             self.window().statusBar().showMessage(
                 f"Page {page_idx + 1} calibrated: 1 pt = "
                 f"{self.doc.scale:.4f} {unit.strip()}{updated}{note}", 6000)
+            if legacy:
+                self.window()._maybe_legacy_notice(legacy)
         else:  # measure
             label = self.doc.measure_distance(page_idx, (p1.x, p1.y), (p2.x, p2.y))
             self._rerender_page(page_idx)
@@ -6983,6 +6985,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"Calibration cleared on page {page + 1} — measurements "
                 f"there are shown in inches{extra}", 5000)
+            if legacy:
+                self._maybe_legacy_notice(legacy)
 
     def export_summary(self):
         doc = self.current_doc()
@@ -7755,6 +7759,35 @@ class MainWindow(QMainWindow):
                 "Searchable adds real text first, then export again.")
             return
         self.statusBar().showMessage("Saved %s" % os.path.basename(path), 5000)
+
+    def _maybe_legacy_notice(self, count):
+        """Tell the user once when a page holds measurements we cannot update.
+
+        Worth interrupting for, unlike a routine calibration: the sheet now
+        carries numbers from two different scales and nothing else on screen
+        says so. Dismissible for good, because someone working through a stack
+        of old drawings should not be told twice.
+        """
+        if not count or self._settings.get("legacy_measure_notice_seen"):
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Information)
+        box.setWindowTitle("Older measurements on this page")
+        box.setText(
+            f"{count} measurement{'' if count == 1 else 's'} on this page "
+            f"{'was' if count == 1 else 'were'} made by an earlier version of "
+            "JustPages.")
+        box.setInformativeText(
+            "Those keep the number they were drawn with, so this page now "
+            "shows measurements from two different scales.\n\n"
+            "Measure them again to bring them up to date. Anything you "
+            "measure from now on updates by itself.")
+        cb = QCheckBox("Don't tell me about this again")
+        box.setCheckBox(cb)
+        box.exec()
+        if cb.isChecked():
+            self._settings["legacy_measure_notice_seen"] = True
+            self._save_settings()
 
     def _maybe_original_notice(self, view):
         if (self._protect_original

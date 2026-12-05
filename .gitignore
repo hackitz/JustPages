@@ -42,3 +42,7 @@ $RECYCLE.BIN/
 .sync*
 *.~lock*
 *conflicted copy*
+
+# review scratch and throwaway fixtures
+docs/superpowers/plans/_review-*.diff
+legacy-measurement-test.pdf

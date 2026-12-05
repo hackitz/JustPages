@@ -115,7 +115,10 @@ text PDFs.
 ## Known limits / nice-to-haves
 
 - Text editing reinserts with Helvetica at the original size/color — it won't perfectly match embedded fonts, and it edits one line at a time (no reflow).
-- Not yet: signing signature fields, page-level find-and-replace.
+- Find and Replace works across the document (Edit ▾ → Find and Replace): Replace One,
+  Replace All, with case-sensitive and whole-word options.
+- Not yet: signing a signature field with a certificate (PAdES). You can place a drawn or
+  image signature on the page; existing signature fields are shown read-only.
 
 ## Package as a standalone .exe
 
