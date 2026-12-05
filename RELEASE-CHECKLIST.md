@@ -130,7 +130,10 @@ hand the whole submission to one of them.
 3. Check the dashboard HOME for an account-level banner. An unaccepted Developer Agreement
    or Store Terms update disables submission on every product and shows exactly this way:
    dead button, no explanation on the submission itself.
-4. Last resort: delete the submission and start a fresh update. This DISCARDS the listing
+4. **Remove the package from the submission, then upload it again.** This is what actually
+   unstuck it on 2026-12-05, after a machine restart, re-saves and a fresh sign-in had all
+   failed. The button went blue immediately. Try this BEFORE anything destructive.
+5. Last resort: delete the submission and start a fresh update. This DISCARDS the listing
    edits, so have `Store Listing\Microsoft Store Listing.md` open to re-apply them.
 
 **Never paste copy you have not read as a field value.** Product feature 15 shipped in

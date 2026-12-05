@@ -205,6 +205,34 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-05 — 1.0.16.0 SUBMITTED. The stuck button was the uploaded package, not the data
+- **The fix: remove the package from the submission, then upload it again.** The button went
+  blue at once. Everything else tried first had failed - saving every page again, a full machine
+  restart, a fresh sign-in, uploading a NEWER package (1.0.16.0) on top of the old one. Only
+  removing and re-adding worked. This is now step 8's item 4 in `RELEASE-CHECKLIST.md`, ahead of
+  deleting the submission, which would have thrown away all the listing work for nothing.
+- Ruled out along the way, worth not re-testing: the account (no banner anywhere, and KORVEX
+  Server offered "Start update" normally - its "Update in progress" is an unrelated state), the
+  package itself (Validated), missing fields (every section Unchanged/Updated/Complete, two
+  desktop screenshots present), and stale browser state (survived a restart).
+- 1.0.16.0 is in certification with the full listing: What's new, the description carrying the
+  measuring and site-markup bullets with the duplicate bullets removed, the corrected product
+  feature 15, the AGPL licence terms, commerce declaration ticked.
+
+**Website updated to match (hackitzlabs.net/apps/justpages-windows/):**
+- Version meta 1.0.14.0 -> **1.0.16.0**, last updated 2026-12-05. It had been reading 1.0.8.0 /
+  2026-09-20 until yesterday - three releases stale.
+- Four feature cards now cover the construction side, which the site had never mentioned despite
+  the tools existing for months: "Measure to scale" (now including per-page scale and surviving
+  a reopen), "Measure the way you draw" (nudge an end before committing; arrowheads, dots or
+  ticks; arrowhead size and line weight independent; colour), and "Site markup".
+- Published while 1.0.16.0 is still in certification. If it fails, the page briefly describes two
+  features nobody has yet - a two-minute revert, and the rest of the page is true regardless.
+
+**Open:** confirm 1.0.16.0 passes and goes live; read the four listing sections off the public
+Store page afterwards (this listing has silently dropped a save twice); then Increment 2 of the
+takeoff work - labels and the panel - which has its own plan to write.
+
 ### 2026-12-05 — 1.0.15.0 built and prepared, but Partner Center would not let it be submitted
 - **The work is done and verified.** Takeoff increment 1 (per-page calibration persisted on the
   page object, pin counter persisted, shape+label pairs that stay consistent) plus Kev's own
