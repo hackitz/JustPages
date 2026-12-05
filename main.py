@@ -597,6 +597,42 @@ def format_area(pts2, scale, unit):
     return "%.2f in²" % (pts2 / (72.0 ** 2))
 
 
+def encode_page_scale(scale, unit):
+    """One page's calibration as a PDF string object, ready for xref_set_key.
+
+    Base64 inside parentheses: the payload can then never contain a bracket or
+    backslash that would break the surrounding PDF string, whatever the user
+    typed as a unit.
+    """
+    raw = json.dumps({"s": float(scale), "u": unit or "in"},
+                     sort_keys=True, separators=(",", ":"))
+    return "(" + base64.b64encode(raw.encode("utf-8")).decode("ascii") + ")"
+
+
+def decode_page_scale(raw):
+    """{"scale": float, "unit": str} from what encode_page_scale wrote, else None.
+
+    None for an absent, null, corrupt or non-positive scale. An unreadable
+    calibration leaves the page uncalibrated, which the app states plainly,
+    rather than producing a number nobody can justify.
+    """
+    if not raw:
+        return None
+    raw = raw.strip()
+    if raw == "null":
+        return None
+    if raw.startswith("(") and raw.endswith(")"):
+        raw = raw[1:-1]
+    try:
+        meta = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
+        scale = float(meta["s"])
+        if scale <= 0:
+            return None
+        return {"scale": scale, "unit": meta.get("u") or "in"}
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Measurement markers. A measurement is TWO annotations - the Line or Polygon
 # holding the geometry, and the FreeText printing its value - and they have to
@@ -1065,7 +1101,9 @@ class PdfDocument:
         self._redo = []        # states undone, available to redo
         self.scale = None      # real-world units per PDF point (None = uncalibrated)
         self.unit = "in"       # measurement unit label
-        self.pin_counter = 0   # numbered issue pins
+        self.pin_counter = 0   # numbered issue pins, restored from the document
+        self._takeoff_meta = empty_takeoff_meta()
+        self.meta_writable = True   # False when the catalog cannot be written
 
     def open(self, path, password=None):
         ext = os.path.splitext(path)[1].lower()
@@ -1080,6 +1118,7 @@ class PdfDocument:
             self.source_path = None
             self.converted = False
             self.dirty = False
+            self._load_takeoff_meta()
         else:
             self.doc = fitz.open(stream=self._convert_to_pdf(path, ext),
                                  filetype="pdf")
@@ -1088,6 +1127,9 @@ class PdfDocument:
             self.source_path = path
             self.converted = True
             self.dirty = True
+            self._takeoff_meta = empty_takeoff_meta()
+            self.meta_writable = True
+            self.pin_counter = 0
         self._undo = []
         self._redo = []
 
@@ -3044,14 +3086,98 @@ class PdfDocument:
         new.close()
 
     # ---- construction / measurement tools ----
-    def set_calibration(self, pdf_distance_pts, real_length, unit):
+    CATALOG_KEY = "JustPages"
+
+    def _load_takeoff_meta(self):
+        """Read the document-level takeoff metadata. Never raises."""
+        self.meta_writable = True
+        meta = empty_takeoff_meta()
+        try:
+            kind, raw = self.doc.xref_get_key(self.doc.pdf_catalog(),
+                                              self.CATALOG_KEY)
+            if kind not in (None, "null") and raw:
+                v = raw.strip()
+                if v.startswith("(") and v.endswith(")"):
+                    v = v[1:-1]
+                meta = decode_takeoff_meta(v)
+        except Exception:
+            self.meta_writable = False
+        self._takeoff_meta = meta
+        self.pin_counter = int(meta.get("pins") or 0)
+
+    def _flush_takeoff_meta(self):
+        """Write document-level takeoff metadata back before a save.
+
+        Per-page calibration is NOT here - it lives on each page object, so it
+        survives reordering and xref renumbering without a map to maintain.
+        """
+        if not self.meta_writable or not self.doc:
+            return
+        meta = empty_takeoff_meta()
+        meta["pins"] = int(self.pin_counter or 0)
+        try:
+            self.doc.xref_set_key(self.doc.pdf_catalog(), self.CATALOG_KEY,
+                                  "(" + encode_takeoff_meta(meta) + ")")
+            self._takeoff_meta = meta
+        except Exception:
+            self.meta_writable = False
+
+    PAGE_SCALE_KEY = "JustPagesScale"
+
+    def _page_obj(self, page_index):
+        try:
+            return self.doc[page_index].xref
+        except Exception:
+            return 0
+
+    def page_scale(self, page_index):
+        """(scale, unit) for one page. (None, "in") when it is uncalibrated.
+
+        Stored ON THE PAGE, not in a central map keyed by page number or xref:
+        a page's calibration has to survive reordering, insertion, deletion and
+        the xref renumbering a full save can do. Keeping it on the page object
+        makes all four free.
+        """
+        xref = self._page_obj(page_index)
+        if not xref:
+            return (None, "in")
+        try:
+            kind, raw = self.doc.xref_get_key(xref, self.PAGE_SCALE_KEY)
+        except Exception:
+            return (None, "in")
+        if kind in (None, "null"):
+            return (None, "in")
+        meta = decode_page_scale(raw)
+        if not meta:
+            return (None, "in")
+        return (meta.get("scale"), meta.get("unit") or "in")
+
+    def set_calibration(self, page_index, pdf_distance_pts, real_length, unit):
+        """Calibrate ONE page and write it into the document."""
         if pdf_distance_pts <= 0 or real_length <= 0:
             return False
-        self.scale = real_length / pdf_distance_pts
+        scale = real_length / pdf_distance_pts
+        xref = self._page_obj(page_index)
+        if xref and self.meta_writable:
+            try:
+                self.doc.xref_set_key(xref, self.PAGE_SCALE_KEY,
+                                      encode_page_scale(scale, unit))
+                self.dirty = True
+            except Exception:
+                self.meta_writable = False
+        self.scale = scale        # the UI's "most recently calibrated" values
         self.unit = unit
         return True
 
-    def clear_calibration(self):
+    def clear_calibration(self, page_index=None):
+        if page_index is not None:
+            xref = self._page_obj(page_index)
+            if xref and self.meta_writable:
+                try:
+                    self.doc.xref_set_key(xref, self.PAGE_SCALE_KEY, "null")
+                    self.dirty = True
+                except Exception:
+                    self.meta_writable = False
         self.scale = None
 
     def _fmt_len(self, pts):
@@ -3065,7 +3191,8 @@ class PdfDocument:
         page = self.doc[page_index]
         a, b = fitz.Point(p1), fitz.Point(p2)
         dist = point_distance((a.x, a.y), (b.x, b.y))
-        label = self._fmt_len(dist)
+        scale, unit = self.page_scale(page_index)
+        label = format_length(dist, scale, unit)
         ln = page.add_line_annot(a, b)
         ln.set_colors(stroke=(0.85, 0.1, 0.1))
         ln.set_border(width=1.5)
@@ -3081,7 +3208,8 @@ class PdfDocument:
         page = self.doc[page_index]
         pts = [fitz.Point(p) for p in points]
         area = polygon_area([(p.x, p.y) for p in pts])
-        label = self._fmt_area(area)
+        scale, unit = self.page_scale(page_index)
+        label = format_area(area, scale, unit)
         poly = page.add_polygon_annot(pts)
         poly.set_colors(stroke=(0.1, 0.4, 0.8), fill=(0.1, 0.4, 0.8))
         poly.set_opacity(0.25)
@@ -3189,6 +3317,7 @@ class PdfDocument:
             self.doc.authenticate(pw)
 
     def save(self, path=None):
+        self._flush_takeoff_meta()
         if path and path != self.path:
             self.doc.save(path)
             self.path = path
@@ -5329,9 +5458,13 @@ class PageView(QGraphicsView):
                 self, "Calibrate Scale", "Unit (e.g. ft, m, mm):", text=self.doc.unit)
             if not ok or not unit.strip():
                 return
-            self.doc.set_calibration(dist, length, unit.strip())
+            self.doc.set_calibration(page_idx, dist, length, unit.strip())
+            note = ("" if self.doc.meta_writable
+                    else "  (this document can't be written, so the scale "
+                         "applies to this session only)")
             self.window().statusBar().showMessage(
-                f"Calibrated: 1 pt = {self.doc.scale:.4f} {unit.strip()}", 5000)
+                f"Page {page_idx + 1} calibrated: 1 pt = "
+                f"{self.doc.scale:.4f} {unit.strip()}{note}", 6000)
         else:  # measure
             label = self.doc.measure_distance(page_idx, (p1.x, p1.y), (p2.x, p2.y))
             self._rerender_page(page_idx)
@@ -6535,10 +6668,13 @@ class MainWindow(QMainWindow):
 
     def clear_calibration_cmd(self):
         doc = self.current_doc()
-        if doc:
-            doc.clear_calibration()
+        view = self.current_view()
+        if doc and view:
+            page = view.current_page()
+            doc.clear_calibration(page)
             self.statusBar().showMessage(
-                "Calibration cleared — measurements shown in inches", 4000)
+                f"Calibration cleared on page {page + 1} — measurements "
+                "there are shown in inches", 4000)
 
     def export_summary(self):
         doc = self.current_doc()

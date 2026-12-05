@@ -168,6 +168,20 @@ check("format area calibrated", main.format_area(100.0, 0.5, "m"), "25.00 m²")
 check("format area uncalibrated",
       main.format_area(72.0 ** 2, None, "m"), "1.00 in²")
 
+# ---- takeoff: per-page calibration stored on the page object ----
+check("page scale round trip",
+      main.decode_page_scale(main.encode_page_scale(0.25, "ft")),
+      {"scale": 0.25, "unit": "ft"})
+check("page scale awkward unit",
+      main.decode_page_scale(main.encode_page_scale(1.5, _awkward_unit))["unit"],
+      _awkward_unit)
+check("page scale is a pdf string literal",
+      main.encode_page_scale(1.0, "ft")[0] + main.encode_page_scale(1.0, "ft")[-1],
+      "()")
+check("page scale junk", main.decode_page_scale("(not base64!!)"), None)
+check("page scale null", main.decode_page_scale("null"), None)
+check("page scale none", main.decode_page_scale(None), None)
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))
