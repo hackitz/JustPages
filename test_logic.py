@@ -153,6 +153,21 @@ check("legacy area", main.legacy_measure_kind("Area: 45.20 ft²"), "area")
 check("legacy arrow is not a measurement", main.legacy_measure_kind("Arrow"), None)
 check("legacy none", main.legacy_measure_kind(None), None)
 
+# ---- takeoff: geometry and formatting, extracted so they can be tested ----
+check("distance 3-4-5", main.point_distance((0, 0), (3, 4)), 5.0)
+check("distance zero", main.point_distance((7, 7), (7, 7)), 0.0)
+check("area unit square",
+      main.polygon_area([(0, 0), (0, 1), (1, 1), (1, 0)]), 1.0)
+check("area winding does not matter",
+      main.polygon_area([(0, 0), (1, 0), (1, 1), (0, 1)]), 1.0)
+check("area degenerate two points", main.polygon_area([(0, 0), (1, 1)]), 0.0)
+check("area repeated vertex", main.polygon_area([(2, 2), (2, 2), (2, 2)]), 0.0)
+check("format length calibrated", main.format_length(100.0, 0.25, "ft"), "25.00 ft")
+check("format length uncalibrated", main.format_length(72.0, None, "ft"), "1.00 in")
+check("format area calibrated", main.format_area(100.0, 0.5, "m"), "25.00 m²")
+check("format area uncalibrated",
+      main.format_area(72.0 ** 2, None, "m"), "1.00 in²")
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))

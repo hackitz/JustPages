@@ -557,6 +557,47 @@ def decode_takeoff_meta(raw):
 
 
 # ---------------------------------------------------------------------------
+# Measurement maths. Module level and free of Qt and PyMuPDF so test_logic.py
+# can exercise it directly: these are the numbers a takeoff is built from, and
+# a wrong total is more expensive than an absent one.
+# ---------------------------------------------------------------------------
+def point_distance(p1, p2):
+    """Straight-line distance between two (x, y) pairs, in PDF points."""
+    return math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+
+
+def polygon_area(points):
+    """Shoelace area of an (x, y) sequence, in square PDF points.
+
+    Fewer than three vertices encloses nothing, so it is 0.0 rather than an
+    error: a half-finished area measurement is a normal thing to have on screen.
+    """
+    if len(points) < 3:
+        return 0.0
+    total = 0.0
+    n = len(points)
+    for i in range(n):
+        x1, y1 = points[i]
+        x2, y2 = points[(i + 1) % n]
+        total += x1 * y2 - x2 * y1
+    return abs(total) / 2.0
+
+
+def format_length(pts, scale, unit):
+    """A length for display. Uncalibrated falls back to true PDF inches."""
+    if scale:
+        return "%.2f %s" % (pts * scale, unit)
+    return "%.2f in" % (pts / 72.0)
+
+
+def format_area(pts2, scale, unit):
+    """An area for display. Uncalibrated falls back to true PDF inches."""
+    if scale:
+        return "%.2f %s²" % (pts2 * scale ** 2, unit)
+    return "%.2f in²" % (pts2 / (72.0 ** 2))
+
+
+# ---------------------------------------------------------------------------
 # Measurement markers. A measurement is TWO annotations - the Line or Polygon
 # holding the geometry, and the FreeText printing its value - and they have to
 # move, update and delete together, or the drawing ends up showing a number
@@ -3014,20 +3055,16 @@ class PdfDocument:
         self.scale = None
 
     def _fmt_len(self, pts):
-        if self.scale:
-            return f"{pts * self.scale:.2f} {self.unit}"
-        return f"{pts / 72.0:.2f} in"         # fall back to real PDF inches
+        return format_length(pts, self.scale, self.unit)
 
     def _fmt_area(self, pts2):
-        if self.scale:
-            return f"{pts2 * self.scale ** 2:.2f} {self.unit}²"
-        return f"{pts2 / (72.0 ** 2):.2f} in²"
+        return format_area(pts2, self.scale, self.unit)
 
     def measure_distance(self, page_index, p1, p2):
         self._snapshot()
         page = self.doc[page_index]
         a, b = fitz.Point(p1), fitz.Point(p2)
-        dist = abs(a - b)
+        dist = point_distance((a.x, a.y), (b.x, b.y))
         label = self._fmt_len(dist)
         ln = page.add_line_annot(a, b)
         ln.set_colors(stroke=(0.85, 0.1, 0.1))
@@ -3043,13 +3080,7 @@ class PdfDocument:
         self._snapshot()
         page = self.doc[page_index]
         pts = [fitz.Point(p) for p in points]
-        # shoelace in points^2
-        area = 0.0
-        for i in range(len(pts)):
-            x1, y1 = pts[i].x, pts[i].y
-            x2, y2 = pts[(i + 1) % len(pts)].x, pts[(i + 1) % len(pts)].y
-            area += x1 * y2 - x2 * y1
-        area = abs(area) / 2.0
+        area = polygon_area([(p.x, p.y) for p in pts])
         label = self._fmt_area(area)
         poly = page.add_polygon_annot(pts)
         poly.set_colors(stroke=(0.1, 0.4, 0.8), fill=(0.1, 0.4, 0.8))
