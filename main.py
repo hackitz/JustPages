@@ -535,6 +535,23 @@ def encode_takeoff_meta(meta):
     return base64.b64encode(raw.encode("utf-8")).decode("ascii")
 
 
+def takeoff_payload_readable(raw):
+    """True when raw is absent or this build understands it.
+
+    False means a newer JustPages (or something else) wrote it, so we must not
+    flatten it back to our own defaults on the next save. The format ships
+    inside customer documents; silently discarding a version we do not know is
+    how a migration path gets destroyed.
+    """
+    if not raw:
+        return True
+    try:
+        meta = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
+    except Exception:
+        return False
+    return isinstance(meta, dict) and meta.get("v") == TAKEOFF_META_VERSION
+
+
 def decode_takeoff_meta(raw):
     """Unpack what encode_takeoff_meta wrote. Never raises.
 
@@ -583,17 +600,22 @@ def polygon_area(points):
     return abs(total) / 2.0
 
 
-def label_font_size(page_height, multiplier=1.0):
+def label_font_size(page_width, page_height, multiplier=1.0):
     """Font size for a measurement label, in points, sized to the sheet.
 
     A fixed 9pt is legible on a letter page and microscopic on an ARCH D
-    drawing, which is the size that actually gets measured. 792/88 = 9, so a
-    letter page keeps exactly what it had; a 2592pt sheet gets ~29.5pt.
-    Clamped so a thumbnail-sized or wall-sized page still produces something
-    sane. The label is a real annotation, so this is also what prints.
+    drawing, which is the size that actually gets measured.
+
+    Sized from the LONG edge, not the height: drawings are usually landscape,
+    and keying off height would quietly shrink labels on exactly those sheets
+    and resize every label again the moment a page was rotated. 792/88 = 9, so
+    a letter page keeps what it had in either orientation; a 2592pt sheet gets
+    ~29.5pt. Clamped so a thumbnail or a wall-sized page still gives something
+    sane. The label is a real annotation, so this is what prints, too.
     """
     try:
-        fs = (float(page_height) / 88.0) * float(multiplier)
+        long_edge = max(float(page_width), float(page_height))
+        fs = (long_edge / 88.0) * float(multiplier)
     except (TypeError, ValueError):
         return 9.0
     return max(6.0, min(72.0, fs))
@@ -642,7 +664,9 @@ def decode_page_scale(raw):
     try:
         meta = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
         scale = float(meta["s"])
-        if scale <= 0:
+        # json.loads accepts NaN and Infinity, and neither is <= 0, so without
+        # this a corrupt payload prints "nan ft" on the drawing.
+        if not math.isfinite(scale) or scale <= 0:
             return None
         return {"scale": scale, "unit": meta.get("u") or "in"}
     except Exception:
@@ -3057,6 +3081,7 @@ class PdfDocument:
     def create_safe_copy(self, path, flatten=True):
         """Sanitized copy: strip metadata, JS, attachments, links, and flatten."""
         tmp = fitz.open("pdf", self.doc.tobytes())
+        self._strip_takeoff(tmp)
         tmp.scrub(
             javascript=True, embedded_files=True, attached_files=True,
             remove_links=True, metadata=True, xml_metadata=True,
@@ -3075,6 +3100,7 @@ class PdfDocument:
     def save_flattened(self, path):
         """Final copy: bake annotations/form values into the page content."""
         tmp = fitz.open("pdf", self.doc.tobytes())
+        self._strip_takeoff(tmp)
         if hasattr(tmp, "bake"):
             try:
                 tmp.bake(annots=True, widgets=True)
@@ -3090,9 +3116,27 @@ class PdfDocument:
                  deflate_fonts=True, clean=True)
         tmp.close()
 
+    @staticmethod
+    def _strip_takeoff(doc):
+        """Remove JustPages takeoff data from a copy of a document.
+
+        A "remove private information" copy should not quietly keep telling
+        the recipient what scale each sheet was drawn at.
+        """
+        try:
+            doc.xref_set_key(doc.pdf_catalog(), PdfDocument.CATALOG_KEY, "null")
+        except Exception:
+            pass
+        for i in range(doc.page_count):
+            try:
+                doc.xref_set_key(doc[i].xref, PdfDocument.PAGE_SCALE_KEY, "null")
+            except Exception:
+                pass
+
     def save_private(self, path):
         """Private copy: strip metadata but keep annotations editable."""
         tmp = fitz.open("pdf", self.doc.tobytes())
+        self._strip_takeoff(tmp)
         tmp.set_metadata({})
         try:
             tmp.del_xml_metadata()
@@ -3112,7 +3156,16 @@ class PdfDocument:
 
     def _load_takeoff_meta(self):
         """Read the document-level takeoff metadata. Never raises."""
+        # Writable means "a save will land", not "the in-memory write works":
+        # xref_set_key always succeeds in memory, so without this check the
+        # read-only case is invisible until Ctrl+S fails an hour later.
         self.meta_writable = True
+        try:
+            if self.path and os.path.exists(self.path) \
+                    and not os.access(self.path, os.W_OK):
+                self.meta_writable = False
+        except Exception:
+            pass
         meta = empty_takeoff_meta()
         try:
             kind, raw = self.doc.xref_get_key(self.doc.pdf_catalog(),
@@ -3133,8 +3186,21 @@ class PdfDocument:
         Per-page calibration is NOT here - it lives on each page object, so it
         survives reordering and xref renumbering without a map to maintain.
         """
-        if not self.meta_writable or not self.doc:
+        if not self.doc:
             return
+        try:
+            kind, existing = self.doc.xref_get_key(self.doc.pdf_catalog(),
+                                                   self.CATALOG_KEY)
+            if kind not in (None, "null") and existing:
+                v = existing.strip()
+                if v.startswith("(") and v.endswith(")"):
+                    v = v[1:-1]
+                if not takeoff_payload_readable(v):
+                    return      # written by a version we do not understand
+        except Exception:
+            pass
+        if not self.pin_counter:
+            return              # nothing of ours to store in this document
         meta = empty_takeoff_meta()
         meta["pins"] = int(self.pin_counter or 0)
         try:
@@ -3180,13 +3246,14 @@ class PdfDocument:
             return False
         scale = real_length / pdf_distance_pts
         xref = self._page_obj(page_index)
-        if xref and self.meta_writable:
+        if xref:
+            self._snapshot()    # recalibrating rewrites labels; undo must cover it
             try:
                 self.doc.xref_set_key(xref, self.PAGE_SCALE_KEY,
                                       encode_page_scale(scale, unit))
                 self.dirty = True
             except Exception:
-                self.meta_writable = False
+                pass
         self.scale = scale        # the UI's "most recently calibrated" values
         self.unit = unit
         return True
@@ -3194,12 +3261,13 @@ class PdfDocument:
     def clear_calibration(self, page_index=None):
         if page_index is not None:
             xref = self._page_obj(page_index)
-            if xref and self.meta_writable:
+            if xref:
+                self._snapshot()
                 try:
                     self.doc.xref_set_key(xref, self.PAGE_SCALE_KEY, "null")
                     self.dirty = True
                 except Exception:
-                    self.meta_writable = False
+                    pass
         self.scale = None
 
     def _fmt_len(self, pts):
@@ -3232,11 +3300,15 @@ class PdfDocument:
                 continue
             role, mkey, _ = parsed
             (shapes if role == "m" else labels)[mkey] = a
+        legacy = 0
+        for a in page.annots():
+            if parse_measure_subject((a.info or {}).get("subject")):
+                continue
+            if legacy_measure_kind((a.info or {}).get("content")):
+                legacy += 1
         changed = 0
         for mkey, shape in shapes.items():
             label = labels.get(mkey)
-            if label is None:
-                continue
             verts = [(v[0], v[1]) for v in (shape.vertices or [])]
             kind = shape.type[0]
             if kind == fitz.PDF_ANNOT_LINE and len(verts) >= 2:
@@ -3258,10 +3330,23 @@ class PdfDocument:
                 fs, want = self._label_rect(page, centre, text)
             except Exception:
                 continue
-            same_text = (label.info or {}).get("content") == text
-            if same_text and fitz.Rect(label.rect).round() == want.round():
-                continue
             try:
+                # The shape's own text is corrected whether or not its label
+                # still exists: Export Annotation Summary reads it, so a
+                # measurement whose label was deleted must not keep exporting
+                # a number that is no longer true.
+                sinfo = dict(shape.info or {})
+                if sinfo.get("content") != content:
+                    sinfo["content"] = content
+                    sinfo["subject"] = encode_measure_subject("m", mkey)
+                    shape.set_info(sinfo)
+                    shape.update()
+                    changed += 1
+                if label is None:
+                    continue
+                same_text = (label.info or {}).get("content") == text
+                if same_text and fitz.Rect(label.rect).round() == want.round():
+                    continue
                 label.set_rect(want)
                 try:
                     label.update(fontsize=fs)
@@ -3272,17 +3357,12 @@ class PdfDocument:
                 linfo["subject"] = encode_measure_subject("l", mkey)
                 label.set_info(linfo)
                 label.update()
-                sinfo = dict(shape.info or {})
-                sinfo["content"] = content
-                sinfo["subject"] = encode_measure_subject("m", mkey)
-                shape.set_info(sinfo)
-                shape.update()
                 changed += 1
             except Exception:
                 continue
         if changed:
             self.dirty = True
-        return changed
+        return (changed, legacy)
 
     def measure_distance(self, page_index, p1, p2):
         self._snapshot()
@@ -3333,7 +3413,8 @@ class PdfDocument:
         the same size. At 9pt this reproduces the original 48/7-per-character
         box exactly.
         """
-        fs = label_font_size(page.rect.height, self.label_scale)
+        fs = label_font_size(page.rect.width, page.rect.height,
+                             self.label_scale)
         half_w = max(5.3 * fs, 0.78 * fs * len(text)) / 2
         return fs, half_w, fs
 
@@ -5593,7 +5674,7 @@ class PageView(QGraphicsView):
             if not ok or not unit.strip():
                 return
             self.doc.set_calibration(page_idx, dist, length, unit.strip())
-            redrawn = self.doc.refresh_measurement_labels(page_idx)
+            redrawn, legacy = self.doc.refresh_measurement_labels(page_idx)
             if redrawn:
                 self._rerender_page(page_idx)
                 self.documentChanged.emit()
@@ -5602,6 +5683,10 @@ class PageView(QGraphicsView):
                          "applies to this session only)")
             updated = (f", {redrawn} measurement label"
                        f"{'' if redrawn == 1 else 's'} updated") if redrawn else ""
+            if legacy:
+                updated += (f", {legacy} older measurement"
+                            f"{'' if legacy == 1 else 's'} left unchanged "
+                            "(measured before this version)")
             self.window().statusBar().showMessage(
                 f"Page {page_idx + 1} calibrated: 1 pt = "
                 f"{self.doc.scale:.4f} {unit.strip()}{updated}{note}", 6000)
@@ -6851,8 +6936,9 @@ class MainWindow(QMainWindow):
         doc = self.current_doc()
         redrawn = 0
         if v and doc and doc.doc:
+            doc._snapshot()     # the sweep rewrites labels; undo must cover it
             for i in range(doc.page_count):
-                redrawn += doc.refresh_measurement_labels(i)
+                redrawn += doc.refresh_measurement_labels(i)[0]
             if redrawn:
                 v.relayout()
                 v.documentChanged.emit()
@@ -6885,9 +6971,18 @@ class MainWindow(QMainWindow):
         if doc and view:
             page = view.current_page()
             doc.clear_calibration(page)
+            redrawn, legacy = doc.refresh_measurement_labels(page)
+            if redrawn:
+                view.relayout()
+                view.documentChanged.emit()
+            extra = (f", {redrawn} label{'' if redrawn == 1 else 's'} rewritten"
+                     if redrawn else "")
+            if legacy:
+                extra += (f", {legacy} older measurement"
+                          f"{'' if legacy == 1 else 's'} left unchanged")
             self.statusBar().showMessage(
                 f"Calibration cleared on page {page + 1} — measurements "
-                "there are shown in inches", 4000)
+                f"there are shown in inches{extra}", 5000)
 
     def export_summary(self):
         doc = self.current_doc()

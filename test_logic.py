@@ -184,13 +184,45 @@ check("page scale none", main.decode_page_scale(None), None)
 
 # ---- takeoff: measurement label size scales with the sheet ----
 check("label size on a letter page is todays 9pt",
-      main.label_font_size(792.0, 1.0), 9.0)
+      main.label_font_size(612.0, 792.0, 1.0), 9.0)
+check("label size is the same in landscape",
+      main.label_font_size(792.0, 612.0, 1.0), 9.0)
 check("label size on an ARCH D sheet is much bigger",
-      round(main.label_font_size(2592.0, 1.0), 1), 29.5)
+      round(main.label_font_size(1728.0, 2592.0, 1.0), 1), 29.5)
+check("label size on ARCH D landscape matches portrait",
+      round(main.label_font_size(2592.0, 1728.0, 1.0), 1), 29.5)
 check("label size doubles with the multiplier",
-      main.label_font_size(792.0, 2.0), 18.0)
-check("label size has a floor", main.label_font_size(50.0, 0.1), 6.0)
-check("label size has a ceiling", main.label_font_size(99999.0, 4.0), 72.0)
+      main.label_font_size(612.0, 792.0, 2.0), 18.0)
+check("label size has a floor", main.label_font_size(40.0, 50.0, 0.1), 6.0)
+check("label size has a ceiling", main.label_font_size(99999.0, 9.0, 4.0), 72.0)
+
+# finding 7: a corrupt-but-parseable scale must not reach the page as "nan ft"
+import base64 as _b64, json as _json
+
+
+def _raw_scale(value):
+    return "(" + _b64.b64encode(
+        ('{"s":%s,"u":"ft"}' % value).encode("utf-8")).decode("ascii") + ")"
+
+
+check("page scale rejects NaN", main.decode_page_scale(_raw_scale("NaN")), None)
+check("page scale rejects Infinity",
+      main.decode_page_scale(_raw_scale("Infinity")), None)
+check("page scale rejects a negative", main.decode_page_scale(_raw_scale("-2")), None)
+check("page scale accepts a normal one",
+      main.decode_page_scale(_raw_scale("0.25")), {"scale": 0.25, "unit": "ft"})
+
+# finding 6: a payload this build cannot read must not be silently overwritten
+check("readable payload is readable",
+      main.takeoff_payload_readable(main.encode_takeoff_meta(
+          {"v": 1, "pins": 2, "pages": {}})), True)
+check("future payload is not readable",
+      main.takeoff_payload_readable(main.encode_takeoff_meta(
+          {"v": 99, "pins": 0, "pages": {}})), False)
+check("corrupt payload is not readable",
+      main.takeoff_payload_readable("not base64 at all!!"), False)
+check("absent payload is readable (nothing to lose)",
+      main.takeoff_payload_readable(None), True)
 
 print()
 if _fails:

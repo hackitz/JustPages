@@ -104,3 +104,63 @@ linework with no way to move it aside permanently.
 Note for Increment 2: measurements made before this version carry no marker, so they are
 neither resized nor rewritten nor counted. Adopting them by proximity is possible and is
 guesswork by nature; the panel's "Unlabelled" group is the honest place to surface them.
+
+Final review: fresh reviewer (Opus) over the whole branch 9331b6e..238cd13, given the spec,
+the plan, this ledger and the Review Focus list. 16 findings. Re-graded by effect:
+finding 8 (label size keyed off page height, so landscape letter dropped from 9pt to
+6.95pt) raised from Minor to Important - drawings are usually landscape, so it was a
+regression on the exact use case.
+
+Final: fixed #1 CRITICAL, calibrating took no undo snapshot - set_calibration and
+clear_calibration now _snapshot() first, and the label-size sweep snapshots once.
+Without it, Ctrl+Z after a recalibration popped an older snapshot and silently restored
+the previous scale with its old labels, leaving every later measurement on that sheet
+wrong with an authoritative unit printed beside it.
+Final: fixed #2, Clear Calibration left printed numbers reading the old calibrated value
+while the status bar claimed inches - it now refreshes and reports the count.
+Final: fixed #3, a measurement whose label was deleted kept exporting a stale number
+through Export Annotation Summary - the shape's own content is now corrected whether or
+not its label survives; unmarked older measurements are counted and reported instead of
+silently skipped. Test: `python test_logic.py` 84/84.
+Final: fixed #4, Private/Safe/Final copies carried the calibration forward against the
+spec - _strip_takeoff() removes the catalog key and every page key from those copies.
+Final: fixed #5, meta_writable never reflected file writability, so the "session only"
+warning was unreachable - now set from os.access at open.
+Final: fixed #6, an unreadable payload (future version) was flattened to our defaults on
+the next save - takeoff_payload_readable() guards the flush, and a document with no pins
+is no longer written to at all. RED watched then GREEN, 4 cases.
+Final: fixed #7, json.loads accepts NaN/Infinity and neither is <= 0, so a corrupt scale
+printed "nan ft" on a drawing - math.isfinite guard. RED watched then GREEN, 4 cases.
+Final: fixed #8, label size now keyed off the sheet's LONG edge, so orientation and page
+rotation stop changing it. RED watched then GREEN, 7 cases.
+Suite after the fix pass: 84/84 passed.
+
+Manual after the fix pass, watched by Kev: undo restores scale and labels together; Clear
+Calibration rewrites the printed numbers; Private Copy opens uncalibrated; read-only is
+reported. The legacy-measurement path (#3's reporting half) could NOT be exercised - every
+annotation in his test drawing carries a JP1 marker, confirmed by dumping subjects, so he
+has no pre-marker document to hand. Fix is in, verification outstanding.
+
+Final: minor (deferred): #9 the catalog codec still carries a "pages" map nothing reads,
+with three tests and a stale comment describing it - misleading for increment 2.
+Final: minor (deferred): #10 every save writes a /JustPages key even into documents with
+no takeoff data (now partly addressed: the flush skips when pin_counter is 0).
+Final: minor (deferred): #11 the pin counter never decreases, and undo does not roll it
+back, so a pin dropped and undone still consumes its number - now persisted.
+Final: minor (deferred): #12 Save Selected Pages drops calibration, because insert_pdf
+does not copy unknown page keys. Fails safe (reads inches), release-note material.
+Final: minor (deferred): #13 a dragged label is neither pinned nor nudgeable - it stays
+put until some unrelated refresh snaps it back. Awaiting Kev's choice between the two.
+Final: minor (deferred): #14 _fmt_len / _fmt_area are dead code and the last place a
+document-wide scale could reach a formatted number; delete before increment 2 reaches for
+them.
+Final: minor (deferred): #15 measure_color from settings is validated for length but not
+type, so a hand-edited settings.json can raise when the colour dialog opens.
+Final: minor (deferred): #16 the marker is visible as the annotation Subject in other PDF
+readers ("JP1|m|3f2a1b9c|"), and in increment 2 the user's own label will appear there
+prefixed with it. Consider a private key for the marker and Subject for the label alone.
+
+Declined to judge, carried forward: whether xref_set_key string values are encrypted on
+save in an encrypted PDF. Bounded by the base64 design - both decoders fail closed to
+"uncalibrated", never to a wrong number. One manual check settles it and belongs in the
+release pass.
