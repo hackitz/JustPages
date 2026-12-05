@@ -114,25 +114,27 @@ finally:
     main.load_license = _real_load
 
 # ---- takeoff: catalog metadata codec ----
-_meta = {"v": 1, "pins": 3, "pages": {"12": {"scale": 0.25, "unit": "ft"}}}
-_empty_meta = {"v": 1, "pins": 0, "pages": {}}
+# The catalog payload is the pin counter and nothing else. Per-page
+# calibration lives on the page object (JustPagesScale, tested below), so the
+# always-empty "pages" map 1.0.15/1.0.16 carried here was a second home for
+# the same thing and is now read and discarded.
+_meta = {"v": 1, "pins": 3}
+_empty_meta = {"v": 1, "pins": 0}
 _awkward_unit = 'm² ) \\ "'
 
 check("takeoff meta round trip",
       main.decode_takeoff_meta(main.encode_takeoff_meta(_meta)), _meta)
-check("takeoff meta awkward unit survives",
-      main.decode_takeoff_meta(main.encode_takeoff_meta(
-          {"v": 1, "pins": 0, "pages": {"4": {"scale": 1.0, "unit": _awkward_unit}}}
-      ))["pages"]["4"]["unit"], _awkward_unit)
 check("takeoff meta missing key", main.decode_takeoff_meta(None), _empty_meta)
 check("takeoff meta corrupt", main.decode_takeoff_meta("not base64 at all!!"), _empty_meta)
 check("takeoff meta future version",
       main.decode_takeoff_meta(main.encode_takeoff_meta(
-          {"v": 99, "pins": 7, "pages": {}})), _empty_meta)
-check("takeoff meta keyed by xref",
-      sorted(main.decode_takeoff_meta(main.encode_takeoff_meta(
-          {"v": 1, "pins": 0, "pages": {"31": {"scale": 2.0, "unit": "mm"}}}))["pages"]),
-      ["31"])
+          {"v": 99, "pins": 7})), _empty_meta)
+# A drawing saved by 1.0.16 still has to open, and its pin counter is the one
+# thing in that payload we cannot regenerate - losing it renumbers every pin.
+check("a 1.0.16 payload keeps its pin counter and drops its pages map",
+      main.decode_takeoff_meta(main.encode_takeoff_meta(
+          {"v": 1, "pins": 5, "pages": {"12": {"scale": 0.25, "unit": "ft"}}})),
+      {"v": 1, "pins": 5})
 
 # ---- takeoff: subject markers linking a measurement to its label ----
 check("subject round trip shape",
@@ -215,10 +217,10 @@ check("page scale accepts a normal one",
 # finding 6: a payload this build cannot read must not be silently overwritten
 check("readable payload is readable",
       main.takeoff_payload_readable(main.encode_takeoff_meta(
-          {"v": 1, "pins": 2, "pages": {}})), True)
+          {"v": 1, "pins": 2})), True)
 check("future payload is not readable",
       main.takeoff_payload_readable(main.encode_takeoff_meta(
-          {"v": 99, "pins": 0, "pages": {}})), False)
+          {"v": 99, "pins": 0})), False)
 check("corrupt payload is not readable",
       main.takeoff_payload_readable("not base64 at all!!"), False)
 check("absent payload is readable (nothing to lose)",
@@ -277,6 +279,38 @@ check("arrow polyline tips are the measured points",
       (_pts[1], _pts[4]), ((0.0, 0.0), (100.0, 0.0)))
 _v = main.arrow_polyline_points((10.0, 10.0), (10.0, 10.0), 8.0)
 check("arrow polyline survives a zero-length line", len(_v), 8)
+
+# ---- takeoff: the machine marker moves off Subject, which other readers show ----
+check("measure key round trip",
+      main.parse_measure_key(main.encode_measure_key("m", "a1b2c3d4")),
+      ("m", "a1b2c3d4"))
+check("measure key junk", main.parse_measure_key("(not base64!!)"), None)
+check("measure key none", main.parse_measure_key(None), None)
+check("measure key null", main.parse_measure_key("null"), None)
+check("identity from the new key keeps Subject as the label",
+      main.measure_identity("kitchen floor", main.encode_measure_key("m", "a1b2c3d4")),
+      ("m", "a1b2c3d4", "kitchen floor"))
+check("identity from the new key with no label",
+      main.measure_identity("", main.encode_measure_key("l", "a1b2c3d4")),
+      ("l", "a1b2c3d4", ""))
+check("identity falls back to a legacy JP1 subject",
+      main.measure_identity(main.encode_measure_subject("m", "a1b2c3d4", "wall"), None),
+      ("m", "a1b2c3d4", "wall"))
+# A measurement re-saved by this build carries the new key AND its old marker
+# still in Subject. The key's id must win, and the label must never come back
+# as the raw marker text. 1.0.15/1.0.16 always wrote an empty legacy label, so
+# the realistic case is the second one; the first proves a stray label is kept
+# rather than discarded, since losing a label is worse than keeping one.
+check("identity prefers the key's id, keeping any legacy label",
+      main.measure_identity(main.encode_measure_subject("m", "999999ff", "old"),
+                            main.encode_measure_key("m", "a1b2c3d4")),
+      ("m", "a1b2c3d4", "old"))
+check("identity of a real 1.0.16 measurement re-saved by this build",
+      main.measure_identity(main.encode_measure_subject("m", "999999ff"),
+                            main.encode_measure_key("m", "a1b2c3d4")),
+      ("m", "a1b2c3d4", ""))
+check("identity of something else", main.measure_identity("Highlight", None), None)
+check("identity of nothing", main.measure_identity(None, None), None)
 
 print()
 if _fails:

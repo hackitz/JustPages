@@ -514,15 +514,22 @@ def _license_path():
 # Protect menu's "Remove Private Information" and "Private Copy" strip
 # metadata, which would silently destroy a drawing's calibration.
 #
-# Shape: {"v": 1, "pins": <int>, "pages": {"<page xref>": {"scale": <float>,
-# "unit": "<str>"}}}. Keyed by page XREF, not page index, so calibration
-# follows the page when pages are reordered, deleted or inserted.
+# Shape: {"v": 1, "pins": <int>}. The pin counter and nothing else.
+#
+# Per-page calibration does NOT live here - it lives on the page object itself
+# under /JustPagesScale, so it follows the page when pages are reordered,
+# deleted or inserted. 1.0.15 and 1.0.16 also carried an always-empty "pages"
+# map here, a second home for the same thing that was never written to; it is
+# read and discarded rather than kept. The version stays 1 deliberately: the
+# change is compatible both ways (1.0.16 reading a payload with no "pages"
+# falls back to {}), and bumping it would make those builds discard the pin
+# counter they can perfectly well read.
 # ---------------------------------------------------------------------------
 TAKEOFF_META_VERSION = 1
 
 
 def empty_takeoff_meta():
-    return {"v": TAKEOFF_META_VERSION, "pins": 0, "pages": {}}
+    return {"v": TAKEOFF_META_VERSION, "pins": 0}
 
 
 def encode_takeoff_meta(meta):
@@ -566,10 +573,8 @@ def decode_takeoff_meta(raw):
         meta = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
         if not isinstance(meta, dict) or meta.get("v") != TAKEOFF_META_VERSION:
             return empty_takeoff_meta()
-        pages = meta.get("pages")
         return {"v": TAKEOFF_META_VERSION,
-                "pins": int(meta.get("pins") or 0),
-                "pages": pages if isinstance(pages, dict) else {}}
+                "pins": int(meta.get("pins") or 0)}
     except Exception:
         return empty_takeoff_meta()
 
@@ -757,13 +762,21 @@ def decode_page_scale(raw):
 # Measurement markers. A measurement is TWO annotations - the Line or Polygon
 # holding the geometry, and the FreeText printing its value - and they have to
 # move, update and delete together, or the drawing ends up showing a number
-# the app no longer believes. Both halves carry a shared id in their Subject.
+# the app no longer believes. Both halves carry a shared id on a private
+# annotation key; Subject is left for the human label, because Subject is what
+# other PDF readers print in their comment list.
 # ---------------------------------------------------------------------------
 MEASURE_SUBJECT_TAG = "JP1"
 
 
 def encode_measure_subject(role, mid, label=""):
-    """Subject string marking an annotation as half of a measurement.
+    """The OLD marker, as 1.0.15 and 1.0.16 wrote it into Subject.
+
+    Nothing writes this any more - the marker lives on a private annotation
+    key now, and Subject is left for the human label. It is kept only so
+    parse_measure_subject and measure_identity can be tested against the real
+    legacy format rather than a hand-typed imitation of it. Do not call it to
+    write a measurement.
 
     role is "m" for the shape carrying the geometry, "l" for the label that
     prints its value. Both halves share mid, which is how the pair is found
@@ -786,6 +799,65 @@ def parse_measure_subject(subject):
     if parts[1] not in ("m", "l"):
         return None
     return (parts[1], parts[2], parts[3])
+
+
+MEASURE_KEY = "JustPagesMeasure"
+
+
+def encode_measure_key(role, mid):
+    """The measurement marker, as a PDF string for a private annotation key.
+
+    It lives on its own key rather than in Subject because Subject is what
+    Acrobat, Preview and every other reader SHOW in their comment list. With
+    the marker there, each measurement reads "JP1|m|3f2a1b9c|" to anyone who
+    opens the file elsewhere - and once labels ship it would read
+    "JP1|m|3f2a1b9c|kitchen floor". Subject is for the human label alone.
+    """
+    raw = json.dumps({"r": role, "m": mid}, sort_keys=True,
+                     separators=(",", ":"))
+    return "(" + base64.b64encode(raw.encode("utf-8")).decode("ascii") + ")"
+
+
+def parse_measure_key(raw):
+    """(role, mid) from what encode_measure_key wrote, else None. Never raises."""
+    if not raw:
+        return None
+    raw = raw.strip()
+    if raw == "null":
+        return None
+    if raw.startswith("(") and raw.endswith(")"):
+        raw = raw[1:-1]
+    try:
+        meta = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
+        role, mid = meta.get("r"), meta.get("m")
+        if role in ("m", "l") and isinstance(mid, str) and mid:
+            return (role, mid)
+    except Exception:
+        pass
+    return None
+
+
+def measure_identity(subject, key_raw):
+    """(role, mid, label) for a measurement annotation, or None.
+
+    Reads the private key first and takes Subject as the human label. Falls
+    back to the old "JP1|role|mid|label" Subject written by 1.0.15 and 1.0.16,
+    so those drawings keep working unchanged.
+
+    The key wins when both are present: a measurement re-saved by this build
+    carries the new key AND its old Subject, and the stale label baked into
+    that Subject must not overwrite the real one.
+    """
+    parsed = parse_measure_key(key_raw)
+    if parsed:
+        legacy = parse_measure_subject(subject)
+        # A measurement re-saved by this build carries the new key AND the old
+        # marker still sitting in Subject. That marker is not a label - take
+        # the label it carried (always empty in 1.0.15/1.0.16) rather than the
+        # marker text itself.
+        label = legacy[2] if legacy else (subject or "")
+        return (parsed[0], parsed[1], label)
+    return parse_measure_subject(subject)
 
 
 def legacy_measure_kind(content):
@@ -2021,6 +2093,10 @@ class PdfDocument:
         op = a.opacity
         info = a.info
         ends = a.line_ends if t in (fitz.PDF_ANNOT_LINE, fitz.PDF_ANNOT_POLY_LINE) else None
+        # Read the marker BEFORE the delete. _copy_style carries Subject over,
+        # but the private key belongs to the object we are about to destroy,
+        # and without it a dragged measurement orphans its own label.
+        mark = parse_measure_key(self._measure_raw(a))
         page.delete_annot(a)
         if t == fitz.PDF_ANNOT_INK:
             n = page.add_ink_annot(ns)
@@ -2031,6 +2107,8 @@ class PdfDocument:
         else:
             n = page.add_polyline_annot(ns[0])
         self._copy_style(n, colors, width, op, info, ends)
+        if mark:
+            self._mark_measure(n, mark[0], mark[1])
         return n.xref
 
     def move_resize_object(self, page_index, xref, new_rect, snapshot=True):
@@ -2044,7 +2122,7 @@ class PdfDocument:
             return xref
         if snapshot:
             self._snapshot()
-        parsed = parse_measure_subject((a.info or {}).get("subject"))
+        parsed = self._measure_of(a)
         if a.type[0] in self._VERTEX:
             xref = self._rebuild_vertex_annot(page, a, new)
         else:
@@ -3359,6 +3437,38 @@ class PdfDocument:
     def _fmt_area(self, pts2):
         return format_area(pts2, self.scale, self.unit)
 
+    def _measure_raw(self, annot):
+        """What the private marker key holds on this annotation, or None."""
+        try:
+            return self.doc.xref_get_key(annot.xref, MEASURE_KEY)[1]
+        except Exception:
+            return None
+
+    def _measure_of(self, annot):
+        """(role, mid, label) if this annotation is half of a measurement.
+
+        One place that knows both storage shapes: the private key this build
+        writes, and the Subject marker 1.0.15 and 1.0.16 wrote.
+        """
+        try:
+            subject = (annot.info or {}).get("subject")
+        except Exception:
+            subject = None
+        return measure_identity(subject, self._measure_raw(annot))
+
+    def _mark_measure(self, annot, role, mid):
+        """Stamp the machine marker onto the annotation's own private key.
+
+        Call this AFTER every annotation-level write (set_info, set_rect,
+        update): those go through PyMuPDF's own annotation writer, and a
+        private key set before them can be lost when the object is rewritten.
+        """
+        try:
+            self.doc.xref_set_key(annot.xref, MEASURE_KEY,
+                                  encode_measure_key(role, mid))
+        except Exception:
+            pass
+
     def refresh_measurement_labels(self, page_index):
         """Rewrite the printed value of every marked measurement on a page.
 
@@ -3378,20 +3488,20 @@ class PdfDocument:
         scale, unit = self.page_scale(page_index)
         shapes, labels = {}, {}
         for a in page.annots():
-            parsed = parse_measure_subject((a.info or {}).get("subject"))
+            parsed = self._measure_of(a)
             if not parsed:
                 continue
-            role, mkey, _ = parsed
-            (shapes if role == "m" else labels)[mkey] = a
+            role, mkey, human = parsed
+            (shapes if role == "m" else labels)[mkey] = (a, human)
         legacy = 0
         for a in page.annots():
-            if parse_measure_subject((a.info or {}).get("subject")):
+            if self._measure_of(a):
                 continue
             if legacy_measure_kind((a.info or {}).get("content")):
                 legacy += 1
         changed = 0
-        for mkey, shape in shapes.items():
-            label = labels.get(mkey)
+        for mkey, (shape, s_human) in shapes.items():
+            label, l_human = labels.get(mkey, (None, ""))
             verts = [(v[0], v[1]) for v in (shape.vertices or [])]
             kind = shape.type[0]
             if kind == fitz.PDF_ANNOT_POLY_LINE and len(verts) == 8:
@@ -3427,27 +3537,38 @@ class PdfDocument:
                 # measurement whose label was deleted must not keep exporting
                 # a number that is no longer true.
                 sinfo = dict(shape.info or {})
-                if sinfo.get("content") != content:
+                # A marker still sitting in Subject is a 1.0.15/1.0.16
+                # measurement: other readers print "JP1|m|3f2a1b9c|" in their
+                # comment list for it. Replace it with the human label it
+                # carried, even when the number itself has not changed - this
+                # is the only pass that walks every measurement, so it is
+                # where an old drawing gets cleaned up.
+                stale = parse_measure_subject(sinfo.get("subject")) is not None
+                if sinfo.get("content") != content or stale:
                     sinfo["content"] = content
-                    sinfo["subject"] = encode_measure_subject("m", mkey)
+                    sinfo["subject"] = s_human
                     shape.set_info(sinfo)
                     shape.update()
+                    self._mark_measure(shape, "m", mkey)
                     changed += 1
                 if label is None:
                     continue
-                same_text = (label.info or {}).get("content") == text
-                if same_text and fitz.Rect(label.rect).round() == want.round():
+                linfo = dict(label.info or {})
+                l_stale = parse_measure_subject(linfo.get("subject")) is not None
+                same_text = linfo.get("content") == text
+                if (same_text and not l_stale
+                        and fitz.Rect(label.rect).round() == want.round()):
                     continue
                 label.set_rect(want)
                 try:
                     label.update(fontsize=fs)
                 except Exception:
                     pass
-                linfo = dict(label.info or {})
                 linfo["content"] = text
-                linfo["subject"] = encode_measure_subject("l", mkey)
+                linfo["subject"] = l_human
                 label.set_info(linfo)
                 label.update()
+                self._mark_measure(label, "l", mkey)
                 changed += 1
             except Exception:
                 continue
@@ -3481,9 +3602,9 @@ class PdfDocument:
             except Exception:
                 pass
         mkey = os.urandom(4).hex()
-        ln.set_info({"content": f"Distance: {label}",
-                     "subject": encode_measure_subject("m", mkey)})
+        ln.set_info(content=f"Distance: {label}")
         ln.update()
+        self._mark_measure(ln, "m", mkey)
         mid = fitz.Point((a.x + b.x) / 2, (a.y + b.y) / 2)
         self._label(page, mid, label, col, mkey)
         self.dirty = True
@@ -3502,9 +3623,9 @@ class PdfDocument:
         poly.set_opacity(0.25)
         poly.set_border(width=1.5)
         mkey = os.urandom(4).hex()
-        poly.set_info({"content": f"Area: {label}",
-                       "subject": encode_measure_subject("m", mkey)})
+        poly.set_info(content=f"Area: {label}")
         poly.update()
+        self._mark_measure(poly, "m", mkey)
         cx = sum(p.x for p in pts) / len(pts)
         cy = sum(p.y for p in pts) / len(pts)
         self._label(page, fitz.Point(cx, cy), label, col, mkey)
@@ -3534,11 +3655,9 @@ class PdfDocument:
         ft = page.add_freetext_annot(rect, text, fontsize=fs,
                                      text_color=(1, 1, 1), fill_color=color,
                                      align=1, rotate=page.rotation)
-        if mkey:
-            info = dict(ft.info or {})
-            info["subject"] = encode_measure_subject("l", mkey)
-            ft.set_info(info)
         ft.update()
+        if mkey:
+            self._mark_measure(ft, "l", mkey)
 
     def add_issue_pin(self, page_index, point, text):
         self._snapshot()
