@@ -46,3 +46,4 @@ $RECYCLE.BIN/
 # review scratch and throwaway fixtures
 docs/superpowers/plans/_review-*.diff
 legacy-measurement-test.pdf
+arrows-test.pdf

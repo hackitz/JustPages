@@ -600,6 +600,24 @@ def polygon_area(points):
     return abs(total) / 2.0
 
 
+MEASURE_END_STYLES = ("none", "arrows", "dots", "ticks")
+
+
+def measure_line_ends(style):
+    """(start, end) line-end symbols for a distance measurement.
+
+    Arrows at both ends are the drafting convention for a dimension and read
+    unambiguously as "this span". Dots show exactly where you clicked, which
+    matters when snapping to a corner. Ticks are the architectural habit.
+    Anything unknown falls back to a plain line.
+    """
+    return {
+        "arrows": (fitz.PDF_ANNOT_LE_OPEN_ARROW, fitz.PDF_ANNOT_LE_OPEN_ARROW),
+        "dots": (fitz.PDF_ANNOT_LE_CIRCLE, fitz.PDF_ANNOT_LE_CIRCLE),
+        "ticks": (fitz.PDF_ANNOT_LE_SLASH, fitz.PDF_ANNOT_LE_SLASH),
+    }.get(style, (fitz.PDF_ANNOT_LE_NONE, fitz.PDF_ANNOT_LE_NONE))
+
+
 def label_font_size(page_width, page_height, multiplier=1.0):
     """Font size for a measurement label, in points, sized to the sheet.
 
@@ -1146,6 +1164,7 @@ class PdfDocument:
         self.meta_writable = True   # False when the catalog cannot be written
         self.label_scale = 1.0      # user multiplier for measurement label size
         self.measure_color = None   # None = each measurement's own default colour
+        self.measure_ends = "none"  # line ends for a distance measurement
 
     def open(self, path, password=None):
         ext = os.path.splitext(path)[1].lower()
@@ -3375,6 +3394,11 @@ class PdfDocument:
         col = self.measure_color or (0.85, 0.1, 0.1)
         ln.set_colors(stroke=col)
         ln.set_border(width=1.5)
+        if self.measure_ends and self.measure_ends != "none":
+            try:
+                ln.set_line_ends(*measure_line_ends(self.measure_ends))
+            except Exception:
+                pass
         mkey = os.urandom(4).hex()
         ln.set_info({"content": f"Distance: {label}",
                      "subject": encode_measure_subject("m", mkey)})
@@ -4492,6 +4516,9 @@ class PageView(QGraphicsView):
         # construction tools
         self._line_item = None
         self._line_origin = None
+        self._pending = None        # a calibrate/measure line awaiting confirmation
+        self._pending_items = []    # its endpoint handles
+        self._pending_drag = None   # "origin" or "end" while a handle is dragged
         self._area_pts = []
         self._area_items = []
         self._area_preview = None
@@ -5351,6 +5378,14 @@ class PageView(QGraphicsView):
             self._status("No selectable text there (a scanned page may need OCR first)")
 
     def keyPressEvent(self, ev):
+        if self._pending:
+            if ev.key() in (Qt.Key_Return, Qt.Key_Enter):
+                self._accept_pending()
+                return
+            if ev.key() == Qt.Key_Escape:
+                self._clear_pending()
+                self._status("Cancelled")
+                return
         if self._obj is not None and self.tool == "select":
             k = ev.key()
             if k in (Qt.Key_Delete, Qt.Key_Backspace):
@@ -5376,6 +5411,13 @@ class PageView(QGraphicsView):
     def mousePressEvent(self, ev):
         if self.tool and ev.button() == Qt.LeftButton:
             sp = self.mapToScene(ev.pos())
+            if self._pending:
+                grabbed = self._pending_handle_at(sp)
+                if grabbed:
+                    self._pending_drag = grabbed
+                    return
+                # a press away from the handles means "forget that one"
+                self._clear_pending()
             if self.tool == "select":
                 self._obj_press(sp)
                 return
@@ -5465,6 +5507,9 @@ class PageView(QGraphicsView):
         super().mousePressEvent(ev)
 
     def mouseDoubleClickEvent(self, ev):
+        if self._pending and ev.button() == Qt.LeftButton:
+            self._accept_pending()
+            return
         if self.tool == "area" and len(self._area_pts) >= 3:
             self._finish_area()
             return
@@ -5503,6 +5548,14 @@ class PageView(QGraphicsView):
                 self._link_hover = link is not None
                 self.viewport().setCursor(Qt.PointingHandCursor if link is not None
                                           else Qt.OpenHandCursor)
+        if self._pending_drag is not None:
+            sp = self.mapToScene(ev.pos())
+            if ev.modifiers() & Qt.ShiftModifier:
+                other = "end" if self._pending_drag == "origin" else "origin"
+                sp = self._constrain45(self._pending[other], sp)
+            self._pending[self._pending_drag] = sp
+            self._update_pending()
+            return
         if self._selecting:
             hit = self._word_at(self.mapToScene(ev.pos()))
             if hit is not None and hit != self._sel_focus:
@@ -5610,13 +5663,23 @@ class PageView(QGraphicsView):
             else:
                 self._apply_shape(rect_scene, self.tool)
             return
+        if self._pending_drag is not None:
+            self._pending_drag = None
+            self._update_pending()
+            return
         if self._line_item is not None:
             origin, end = self._line_origin, self.mapToScene(ev.pos())
             if self.tool in ("line", "arrow") and ev.modifiers() & Qt.ShiftModifier:
                 end = self._constrain45(origin, end)
             self.scene().removeItem(self._line_item)
             self._line_item = None
-            self._finish_line(origin, end)
+            if self.tool in ("calibrate", "measure"):
+                # Hold it on screen so the endpoints can be checked and nudged.
+                # Typing a real length for a line you can no longer see is how a
+                # calibration ends up quietly wrong.
+                self._begin_pending(origin, end)
+            else:
+                self._finish_line(origin, end)
             return
         if self._ink_points is not None:
             pts, page_idx = self._ink_points, self._ink_page
@@ -5645,6 +5708,89 @@ class PageView(QGraphicsView):
         ang = round(math.atan2(dy, dx) / (math.pi / 4)) * (math.pi / 4)
         d = math.hypot(dx, dy)
         return QPointF(origin.x() + d * math.cos(ang), origin.y() + d * math.sin(ang))
+
+    _PENDING_R = 5.0        # handle radius, in screen pixels
+
+    def _begin_pending(self, origin, end):
+        page_idx, page_item = self._page_at(origin)
+        if page_idx is None:
+            return
+        p1 = self._scene_to_pdf(page_item, origin)
+        p2 = self._scene_to_pdf(page_item, end)
+        if point_distance((p1.x, p1.y), (p2.x, p2.y)) < 2:
+            return
+        self._clear_pending(silent=True)
+        self._pending = {"origin": origin, "end": end, "page": page_idx}
+        col = self._measure_qcolor((200, 0, 0))
+        line = QGraphicsLineItem(QLineF(origin, end))
+        line.setPen(QPen(col, 2))
+        self.scene().addItem(line)
+        self._pending_items = [line]
+        for _ in range(2):
+            h = QGraphicsEllipseItem()
+            h.setBrush(QColor(255, 255, 255))
+            h.setPen(QPen(col, 2))
+            h.setZValue(line.zValue() + 1)
+            self.scene().addItem(h)
+            self._pending_items.append(h)
+        self._update_pending()
+
+    def _pending_length(self):
+        """The live length of the pending line, formatted for this page."""
+        if not self._pending:
+            return ""
+        page_idx, page_item = self._page_at(self._pending["origin"])
+        if page_idx is None:
+            return ""
+        p1 = self._scene_to_pdf(page_item, self._pending["origin"])
+        p2 = self._scene_to_pdf(page_item, self._pending["end"])
+        dist = point_distance((p1.x, p1.y), (p2.x, p2.y))
+        if self.tool == "calibrate":
+            return "%.1f pt" % dist
+        scale, unit = self.doc.page_scale(page_idx)
+        return format_length(dist, scale, unit)
+
+    def _update_pending(self):
+        if not self._pending or not self._pending_items:
+            return
+        o, e = self._pending["origin"], self._pending["end"]
+        self._pending_items[0].setLine(QLineF(o, e))
+        r = self._PENDING_R / max(self.zoom, 0.05)
+        for h, pt in zip(self._pending_items[1:], (o, e)):
+            h.setRect(pt.x() - r, pt.y() - r, r * 2, r * 2)
+        what = "Scale line" if self.tool == "calibrate" else "Measurement"
+        self._status(f"{what}: {self._pending_length()} \u2014 drag either end to "
+                     "adjust, Enter or double-click to accept, Esc to cancel")
+
+    def _pending_handle_at(self, sp):
+        if not self._pending:
+            return None
+        r = (self._PENDING_R * 2.0) / max(self.zoom, 0.05)
+        for name in ("origin", "end"):
+            pt = self._pending[name]
+            if (sp.x() - pt.x()) ** 2 + (sp.y() - pt.y()) ** 2 <= r * r:
+                return name
+        return None
+
+    def _clear_pending(self, silent=False):
+        for it in self._pending_items:
+            try:
+                self.scene().removeItem(it)
+            except Exception:
+                pass
+        self._pending_items = []
+        self._pending = None
+        self._pending_drag = None
+        if not silent:
+            self._status("")
+
+    def _accept_pending(self):
+        if not self._pending:
+            return False
+        o, e = self._pending["origin"], self._pending["end"]
+        self._clear_pending(silent=True)
+        self._finish_line(o, e)
+        return True
 
     def _finish_line(self, origin, end):
         page_idx, page_item = self._page_at(origin)
@@ -6322,6 +6468,9 @@ class MainWindow(QMainWindow):
         self._print_in_tabbar = bool(self._settings.get("print_in_tabbar", False))
         self._measure_label_scale = float(
             self._settings.get("measure_label_scale", 1.0) or 1.0)
+        self._measure_ends = self._settings.get("measure_ends", "none")
+        if self._measure_ends not in MEASURE_END_STYLES:
+            self._measure_ends = "none"
         mc = self._settings.get("measure_color")
         self._measure_color = tuple(mc) if isinstance(mc, (list, tuple)) \
             and len(mc) == 3 else None
@@ -6816,6 +6965,14 @@ class MainWindow(QMainWindow):
         stampm.addAction(a_custom)
         ctool("Add Photo", "photo")
         constrm.addSeparator()
+        # the same action as the toolbar's Select Objects: moving a measurement
+        # is part of this workflow, so it belongs in this menu too
+        a_csel = QAction("Select / Move Objects", self)
+        a_csel.setCheckable(True)
+        a_csel.triggered.connect(lambda checked=False: self.set_tool("select"))
+        self.tool_group.addAction(a_csel)
+        constrm.addAction(a_csel)
+        constrm.addSeparator()
         a_sum = QAction("Export Annotation Summary…", self)
         a_sum.triggered.connect(self.export_summary)
         constrm.addAction(a_sum)
@@ -6834,6 +6991,17 @@ class MainWindow(QMainWindow):
                 lambda checked=False, m=mult: self._set_measure_label_scale(m))
             self._label_size_group.addAction(a)
             sizem.addAction(a)
+        endm = constrm.addMenu("Measurement Line Ends")
+        self._ends_group = QActionGroup(self)
+        for lbl, key in (("Plain line", "none"), ("Arrows", "arrows"),
+                         ("Dots", "dots"), ("Ticks", "ticks")):
+            a = QAction(lbl, self)
+            a.setCheckable(True)
+            a.setChecked(self._measure_ends == key)
+            a.triggered.connect(
+                lambda checked=False, k=key: self._set_measure_ends(k))
+            self._ends_group.addAction(a)
+            endm.addAction(a)
         a_mcol = QAction("Measurement Colour\u2026", self)
         a_mcol.triggered.connect(self._choose_measure_color)
         constrm.addAction(a_mcol)
@@ -6927,6 +7095,7 @@ class MainWindow(QMainWindow):
                 continue
             d.label_scale = self._measure_label_scale
             d.measure_color = self._measure_color
+            d.measure_ends = self._measure_ends
 
     def _set_measure_label_scale(self, mult):
         self._measure_label_scale = float(mult)
@@ -6948,6 +7117,15 @@ class MainWindow(QMainWindow):
             "Measurement label size set"
             + (f" \u2014 {redrawn} label{'' if redrawn == 1 else 's'} resized"
                if redrawn else ""), 4000)
+
+    def _set_measure_ends(self, style):
+        self._measure_ends = style if style in MEASURE_END_STYLES else "none"
+        self._settings["measure_ends"] = self._measure_ends
+        self._save_settings()
+        self._apply_measure_prefs()
+        self.statusBar().showMessage(
+            "Measurement line ends set \u2014 applies to new distance measurements",
+            4000)
 
     def _set_measure_color(self, rgb):
         self._measure_color = rgb
@@ -9376,6 +9554,11 @@ class MainWindow(QMainWindow):
             f"Wrote {count} single-page files to {outdir}", 5000)
 
     def set_tool(self, name):
+        for i in range(self.tabs.count()):
+            v = self.tabs.widget(i)
+            if getattr(v, "_pending", None):
+                v._clear_pending()
+
         self._tool_name = name
         self._apply_tool_to_current()
         self.statusBar().showMessage(TOOL_HINTS.get(name, ""), 3000)

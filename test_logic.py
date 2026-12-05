@@ -224,6 +224,27 @@ check("corrupt payload is not readable",
 check("absent payload is readable (nothing to lose)",
       main.takeoff_payload_readable(None), True)
 
+# ---- measurement line end styles ----
+import fitz as _fitz
+
+check("ends default to none",
+      main.measure_line_ends("none"), (_fitz.PDF_ANNOT_LE_NONE, _fitz.PDF_ANNOT_LE_NONE))
+check("ends arrows",
+      main.measure_line_ends("arrows"),
+      (_fitz.PDF_ANNOT_LE_OPEN_ARROW, _fitz.PDF_ANNOT_LE_OPEN_ARROW))
+check("ends dots",
+      main.measure_line_ends("dots"),
+      (_fitz.PDF_ANNOT_LE_CIRCLE, _fitz.PDF_ANNOT_LE_CIRCLE))
+check("ends ticks",
+      main.measure_line_ends("ticks"),
+      (_fitz.PDF_ANNOT_LE_SLASH, _fitz.PDF_ANNOT_LE_SLASH))
+check("ends unknown falls back to none",
+      main.measure_line_ends("wiggly"),
+      (_fitz.PDF_ANNOT_LE_NONE, _fitz.PDF_ANNOT_LE_NONE))
+check("ends None falls back to none",
+      main.measure_line_ends(None),
+      (_fitz.PDF_ANNOT_LE_NONE, _fitz.PDF_ANNOT_LE_NONE))
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))

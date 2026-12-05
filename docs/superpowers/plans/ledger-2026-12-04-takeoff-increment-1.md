@@ -164,3 +164,30 @@ Declined to judge, carried forward: whether xref_set_key string values are encry
 save in an encrypted PDF. Bounded by the base64 design - both decoders fail closed to
 "uncalibrated", never to a wrong number. One manual check settles it and belongs in the
 release pass.
+
+Follow-up batch (Kev's requests after using the feature, 2026-12-04, built before release):
+1. The calibrate/measure line now PERSISTS after the drag with draggable endpoint handles,
+   a live length readout in the status bar, Enter or double-click to accept and Esc to
+   cancel. The length-and-unit dialog appears only after the line is accepted. Reason: the
+   line used to vanish behind the dialog, so you typed a real-world dimension for a span
+   you could no longer see or correct - the single easiest way to get a quietly wrong
+   calibration. Applies to Measure Distance too, where a slipped endpoint is a wrong number
+   nobody would catch. Switching tool, or pressing away from the handles, discards it.
+2. Measurement line ends are a setting: Plain line (default), Arrows, Dots, Ticks.
+   measure_line_ends() is a pure mapping, 6 cases, RED watched then GREEN.
+3. "Select / Move Objects" added to the Construction menu, same action as the toolbar
+   button, because moving a measurement is part of that workflow.
+Suite: 90/90 passed.
+
+Manual, watched by Kev: pending line, handles, live readout, Enter/Esc/double-click, the
+Construction menu entry, and nothing stranded when switching tools mid-calibration.
+
+Diagnostic worth remembering: end styles looked broken because the file being inspected
+held measurements made BEFORE the feature existed - the same five subject ids kept
+reappearing across copies. Dumping a fresh Save As confirmed new measurements carry the
+chosen ends. When a measurement feature looks dead, check the annotation ids before the
+code: on this product an old annotation looks exactly like a new one that did not work.
+
+Known cosmetic point, not changed: the pending handles (white fill, coloured outline) read
+as part of the measurement at first glance. Kev noticed them before realising they were
+handles. Left as-is since they disappear on accept; shrink or restyle if it recurs.
