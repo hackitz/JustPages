@@ -116,6 +116,31 @@ is exactly the position the AGPL decision of 2026-12-03 was taken to get out of.
 
 ## 8. Upload, then submit
 
+**One person in Partner Center at a time.** On 2026-12-05 the assistant and Kev both had
+submission 21 open and were saving pages; afterwards "Submit for certification" stayed
+greyed out through reloads, re-saves and a fresh sign-in, with every section reporting
+Unchanged / Complete / Updated / Validated and no field-level error anywhere. Nothing in
+the page said why. Do not edit a submission from two browsers or two sessions at once -
+hand the whole submission to one of them.
+
+**When Submit is greyed with no error, in this order:**
+
+1. Close every Partner Center tab, wait a minute, reopen the product, hard-reload (Ctrl+F5).
+2. Sign out of Partner Center and back in - the saves keep rebuilding stale client state.
+3. Check the dashboard HOME for an account-level banner. An unaccepted Developer Agreement
+   or Store Terms update disables submission on every product and shows exactly this way:
+   dead button, no explanation on the submission itself.
+4. Last resort: delete the submission and start a fresh update. This DISCARDS the listing
+   edits, so have `Store Listing\Microsoft Store Listing.md` open to re-apply them.
+
+**Never paste copy you have not read as a field value.** Product feature 15 shipped in
+1.0.14.0 reading `(new, add it) -> Print preview - check the pages before you print them` -
+instruction text that travelled with the copy and went in verbatim. It was public for days.
+Whoever hands over listing text gives the field's exact final value and nothing else; and
+whoever enters it reads the field back after saving.
+
+
+
 Upload the `.msix` in Packages and confirm the version shown is the one you just
 built — not the previous package carried over. If the app was renamed, the
 **Product name** dropdown only appears once a package carrying the new name is

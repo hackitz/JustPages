@@ -10,7 +10,7 @@
   Bump the third field for each new submission: 0.9.0.0 -> 0.9.1.0 -> 1.0.0.0 ...
 -->
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
-  <Identity Name="HackitzLabs.JustPages" Publisher="CN=50DC1B50-6D40-4808-9085-B7D77351BBF8" Version="1.0.15.0" ProcessorArchitecture="x64" />
+  <Identity Name="HackitzLabs.JustPages" Publisher="CN=50DC1B50-6D40-4808-9085-B7D77351BBF8" Version="1.0.16.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>JustPages - PDF Reader and Editor</DisplayName>
     <PublisherDisplayName>HackitzLabs</PublisherDisplayName>

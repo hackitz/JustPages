@@ -205,6 +205,45 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-05 — 1.0.15.0 built and prepared, but Partner Center would not let it be submitted
+- **The work is done and verified.** Takeoff increment 1 (per-page calibration persisted on the
+  page object, pin counter persisted, shape+label pairs that stay consistent) plus Kev's own
+  follow-ups: the pending calibrate/measure line with draggable ends, measurement colour, label
+  size, line ends (plain / open V / filled triangle / dots / ticks), line weight, and open-V
+  arrowheads drawn as GEOMETRY so their size is independent of line weight. 105 logic tests.
+  Reviewed by a fresh reviewer; one Critical and six Important findings fixed.
+- **`JustPages_1.0.15.0.msix` built and human-verified**, uploaded, Validated by Partner Center,
+  everything in submission 21 saved: What's new, the description (with measuring and site-markup
+  bullets, and two duplicate bullets removed), product feature 15 corrected, the AGPL licence
+  terms, the commerce declaration.
+- **Submit for certification stayed greyed out.** Every section read Unchanged / Updated /
+  Complete / Validated, no field error anywhere, the privacy-policy complaint cleared when the
+  Properties page was saved, and the button still carried its disabled class through full
+  reloads, re-saves and a fresh sign-in.
+- **Most likely cause: two sessions editing the same submission at once.** The assistant was in
+  Partner Center at the same time as Kev, both saving pages. **Do not do this again** - one
+  person in a submission at a time. The diagnosis ladder is now step 8 of
+  `RELEASE-CHECKLIST.md`.
+- Kev's plan: build **1.0.16.0** and upload that, which also sidesteps any state tied to the
+  1.0.15.0 package.
+
+**What this means for the AGPL obligation:** `v1.0.15.0` may end up tagged in the repo for source
+that never shipped. That is harmless - the obligation is that every SHIPPED build has matching
+published source, not that every tag ships. **1.0.16.0 needs its own commit, tag and push before
+or alongside its submission**, exactly like any other release.
+
+**Also fixed on the way through, worth remembering:**
+- Product feature 15 was live reading `(new, add it) -> Print preview - ...`: instruction text
+  pasted in with the copy when 1.0.14.0 shipped. Public for days. Hand over the exact field value
+  and nothing else, and read fields back after saving.
+- The live Store description had duplicate bullets (two Print lines, "Open as many documents"
+  twice) from earlier hand edits. Cleaned up in submission 21.
+- The hackitzlabs.net app page said **version 1.0.8.0, last updated 2026-09-20** - three releases
+  stale - and named none of the construction tools, which had existed for months. Fixed: version
+  meta set to 1.0.14.0 and two feature cards added ("Measure to scale", "Site markup"). The
+  per-page calibration and arrowhead wording is deliberately NOT on the site yet, because it is
+  not live; add it when the Store update lands.
+
 ### 2026-12-03 — 1.0.14.0 went LIVE, and submission 20 carries the AGPL licence terms
 - **1.0.14.0 is live in the Store.** Verified the live public listing renders the new
   licence-model copy: the unlimited-windows bullet, the print-preview bullet, the rewritten
