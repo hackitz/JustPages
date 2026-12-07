@@ -47,3 +47,7 @@ $RECYCLE.BIN/
 docs/superpowers/plans/_review-*.diff
 legacy-measurement-test.pdf
 arrows-test.pdf
+takeoff-check*.pdf
+JustPages-takeoff-test.pdf
+check_takeoff.py
+takeoff-stress.pdf

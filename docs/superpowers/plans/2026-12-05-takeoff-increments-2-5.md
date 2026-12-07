@@ -79,19 +79,19 @@ Why: the Subject is what Acrobat and Preview show in their comment list. With th
 
 ### Task 2: Ask for a label when measuring
 
-**Files:** Modify `main.py` (`PageView._finish_line` measure branch, `PageView._finish_area`, `MainWindow` settings); Test: manual
+**Files:** Modify `main.py` (`PageView._finish_line` measure branch, `PageView._finish_area`, `MainWindow` settings, plus `_label`, `_label_metrics`, `refresh_measurement_labels` and a new `Show Names on Measurements` setting - see the ledger); Test: manual
 
 **Interfaces:**
 - Consumes: `encode_measure_key` (Task 1)
 - Produces: `PdfDocument.measure_distance(page_index, p1, p2, label="")` and `PdfDocument.measure_area(page_index, points, label="")` — **note the new parameter**; `MainWindow._last_measure_label` persisted as `last_measure_label` in settings.
 
-- [ ] **Step 1: Prompt once, default to last used**
+- [x] **Step 1: Prompt once, default to last used**
 
 After a measurement is accepted, a single `QInputDialog.getText` asks for a label, pre-filled with the last one used. Measuring eight walls in a row is then eight Enters, not eight decisions. An empty label is allowed and groups under "Unlabelled".
 
-- [ ] **Step 2: Remember it** — store on `MainWindow`, persist in `settings.json`, apply to new documents the way the other measurement preferences already are.
+- [x] **Step 2: Remember it** — store on `MainWindow`, persist in `settings.json`, apply to new documents the way the other measurement preferences already are.
 
-- [ ] **Step 3: Verify by hand** — hand Kev `python main.py`: measure three walls labelled "kitchen floor"; the dialog should pre-fill after the first. Open the file in another PDF reader and confirm the comment list shows `kitchen floor`, not `JP1|…`.
+- [x] **Step 3: Verify by hand** — hand Kev `python main.py`: measure three walls labelled "kitchen floor"; the dialog should pre-fill after the first. Open the file in another PDF reader and confirm the comment list shows `kitchen floor`, not `JP1|…`.
 
 - [ ] **Step 4: Commit** — `git commit -m "feat(takeoff): label a measurement as you place it"`
 
@@ -105,7 +105,7 @@ After a measurement is accepted, a single `QInputDialog.getText` asks for a labe
 - Consumes: `measure_identity` (Task 1); `point_distance`, `polygon_area`, `format_length`, `format_area`, `page_scale` (Increment 1)
 - Produces: `PdfDocument.takeoff_rows() -> list[dict]`, each `{"page": int, "label": str, "kind": "length"|"area"|"count", "value": float, "unit": str, "xref": int, "legacy": bool}`; `group_takeoff(rows) -> list[dict]`, each `{"label": str, "kind": str, "unit": str, "total": float, "count": int, "rows": [...]}`, sorted by label then kind.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 _rows = [
@@ -129,15 +129,15 @@ check("group counts its rows",
 check("empty input", main.group_takeoff([]), [])
 ```
 
-- [ ] **Step 2: Run the tests and watch them fail** — `python test_logic.py`.
+- [x] **Step 2: Run the tests and watch them fail** — `python test_logic.py`.
 
-- [ ] **Step 3: Implement `group_takeoff`, then `takeoff_rows`**
+- [x] **Step 3: Implement `group_takeoff`, then `takeoff_rows`**
 
 `group_takeoff` keys on `(label or "Unlabelled", kind, unit)` — unit is part of the key, so feet and millimetres can never merge however they are labelled. `takeoff_rows` walks every page, recomputes each measurement from its own geometry and that page's scale, and marks a measurement with no marker `legacy: True` so the panel can say so rather than quietly totalling it.
 
 A measurement whose label annotation was deleted still has its shape, so it still produces a row.
 
-- [ ] **Step 4: Run the tests and watch them pass** — `python test_logic.py`.
+- [x] **Step 4: Run the tests and watch them pass** — `python test_logic.py`.
 
 - [ ] **Step 5: Commit** — `git commit -m "feat(takeoff): collect and group measurements into totals"`
 
@@ -151,17 +151,17 @@ A measurement whose label annotation was deleted still has its shape, so it stil
 - Consumes: `PdfDocument.takeoff_rows`, `group_takeoff` (Task 3)
 - Produces: `MainWindow.takeoff_dock`, `TakeoffPanel.refresh(doc)`
 
-- [ ] **Step 1: Build the dock**
+- [x] **Step 1: Build the dock**
 
 A `QDockWidget` on the right, matching the Form Fields dock. A tree: one top-level row per group showing label, kind, total and unit, with its measurements beneath; a grand total per `(kind, unit)` at the bottom. **Units are never summed across groups** — review focus 4.
 
-- [ ] **Step 2: Say what it cannot total**
+- [x] **Step 2: Say what it cannot total**
 
 When any row is `legacy`, the panel shows a line saying how many measurements predate labelling and are listed under "Unlabelled". No silent omissions.
 
-- [ ] **Step 3: Refresh on change** — rebuild on `documentChanged`, on tab switch, and when the dock is shown. Not on every scroll.
+- [x] **Step 3: Refresh on change** — rebuild on `documentChanged`, on tab switch, and when the dock is shown. Not on every scroll.
 
-- [ ] **Step 4: Verify by hand** — `python main.py`: measure several things under two labels across two pages at different scales; confirm totals group correctly and the units stay apart. Open a pre-1.0.15 drawing and confirm the Unlabelled note appears.
+- [x] **Step 4: Verify by hand** — `python main.py`: measure several things under two labels across two pages at different scales; confirm totals group correctly and the units stay apart. Open a pre-1.0.15 drawing and confirm the Unlabelled note appears.
 
 - [ ] **Step 5: Commit** — `git commit -m "feat(takeoff): a totals panel grouped by label"`
 

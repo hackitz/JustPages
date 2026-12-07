@@ -59,3 +59,123 @@ reopen, drag an end handle, read the comment list in another viewer, open a 1.0.
 drawing). All five passed. New fixture `takeoff-test-drawing.pdf` and its generator
 `make_takeoff_test_drawing.py` are tracked, not ignored: three sheets at three different scales,
 every dimension exact, so a wrong number is a bug and not a rounding artefact.
+
+---
+
+## Task 2 - label a measurement as you place it (code done 2026-12-05, verified)
+
+Ruling: Cancel on the label dialog means "no name", NOT "discard the measurement". By the time
+the dialog appears the user has already accepted the line, and a dialog must never be able to
+destroy finished work. Escape BEFORE accepting remains the way to abandon a measurement.
+Cost if wrong: someone who meant to cancel the whole thing deletes a measurement instead - one
+Ctrl+Z, against the alternative of silently binning work that looked committed.
+
+Ruling: the SHAPE is authoritative for the name as well as the geometry. `_label` copies the name
+onto the value box at creation, and `refresh_measurement_labels` pushes the shape's name onto the
+box on every sweep - never the reverse. Without this, a rename in Task 3 could half-apply and
+leave the two halves of one measurement disagreeing about what it is. Both halves carry the name
+so BOTH read "kitchen floor" in another reader's comment list, which was the point of Task 1.
+
+Scope added mid-task, at Kev's decision (2026-12-05): names are printed ON the sheet, above the
+number, behind `Construction > Show Names on Measurements` (default on, persisted as
+`measure_show_names`). Asked because the plan leaves names invisible in-app until the panel in
+Task 5, and a name you type but cannot see is a name nobody types. `_label_text` is the single
+place that composes what a box prints, so a box drawn today and a box rewritten by the sweep can
+never disagree; `_label_metrics` now sizes width from the LONGEST line, so a long name cannot
+clip the number under it.
+
+Refactor: the resweep-every-label loop moved out of `_set_measure_label_scale` into
+`_resweep_labels(what)`, now shared with the names toggle. A setting that changes how labels LOOK
+has to take effect at once - waiting until the next edit reads as broken - and sharing the loop
+means every such setting behaves the same and lands in ONE undo step.
+
+Note for Task 3: a measurement's name lives in the annotation `Subject` and is read through
+`measure_identity`. Totals group on the shape's name. `measure_distance` and `measure_area` now
+take a trailing `label=""`; inside them `label` is the human name and `value` is the number, which
+is the opposite of what the old local variable called `label` meant.
+
+Verification: 116 logic cases green (the codecs are untouched; this proves main.py still imports),
+then by hand - first prompt empty, second pre-filled, Cancel leaves it unnamed, names visible on
+the sheet, the toggle clears and restores names on EXISTING labels immediately, Ctrl+Z undoes the
+whole sweep in one step, and the setting survives a restart. All confirmed by Kev.
+
+---
+
+## Task 3 - collect and group (code done 2026-12-06, verified)
+
+Decision beyond the plan: `group_takeoff` matches names WITHOUT regard to case or surrounding
+space, and reports the FIRST spelling seen. Typing "Wall" once and "wall" nine times is a typo,
+not two things, and a panel showing two "wall" lines reads as a bug in the app rather than a slip
+by the user. Cost if wrong: two things a user deliberately distinguished only by capitals get
+merged - judged far less likely than the typo, and the pre-filled label dialog makes deliberate
+case variation rarer still.
+
+Decision beyond the plan: "Unlabelled" sorts LAST, not alphabetically. It is the absence of a
+name, so it belongs under the things the estimator actually named. Implemented by sorting on
+`not key[0]` first, so a measurement someone literally names "Unlabelled" still sorts under U.
+
+Refactor: the shape-to-number arithmetic moved out of `refresh_measurement_labels` into
+`PdfDocument._measure_geometry`, now used by BOTH the label printed on the sheet and the totals
+in the panel. It was duplicated. Two copies of the arithmetic that produces a takeoff number is
+precisely how a panel ends up quietly disagreeing with the drawing it describes.
+
+Ruling: `takeoff_rows` recomputes every measurement from its own geometry and its own page's
+scale, and never reads the printed text back. The number on the sheet is a rendering; a total has
+to come from the thing being measured. An uncalibrated page falls back to true PDF inches exactly
+as `format_length`/`format_area` do, and `page_scale` already reports the unit as "in", so those
+rows can never merge with a calibrated page's feet.
+
+Ruling: a pre-marker measurement (drawn before 1.0.15) is included with `legacy: True` and
+recomputed at the page's CURRENT scale, which may not be the scale it was drawn at. Including it
+flagged beats both alternatives: dropping it hides work, and totalling it silently produces a
+number nobody can justify.
+
+REQUIREMENT CARRIED TO TASK 4: a row's `unit` is the LINEAR unit ("ft") for areas as well as
+lengths - `kind` is what says it is an area. The panel and the CSV must render the squared unit
+themselves. Verified output reads "384.130 ft" at row level; it must reach the user as "ft\u00b2".
+
+Verification: 127 logic cases green, then `takeoff_rows` driven headless over a real measured
+file (`check_takeoff.py`, untracked - test_logic.py cannot reach this code because it needs an
+actual PDF). On a sheet whose true geometry is known exactly: 24'-0" wall read 24.012, the
+25'-0" diagonal read 25.025, the 384 sq ft building read 384.130. All inherit a calibration drawn
+0.28% long by hand; the area being right to 0.03% confirms the scale is squared correctly, which
+is the easiest part to get wrong. Unlabelled sorted last. NOT yet exercised on a real file:
+several rows summing into one group - every measurement in the test file was given a different
+name. The arithmetic is covered by the unit tests.
+
+---
+
+## Task 4 - the totals panel (code done 2026-12-06, verified)
+
+Carried requirement from Task 3 discharged: `_takeoff_unit(kind, unit)` adds the squared sign in
+the ONE place a number is shown to a person. A row carries the linear unit even for an area, so
+without this the panel reads "384.13 ft" against a floor area - not a cosmetic slip on a quote.
+
+Decision beyond the plan: the panel warns when a page holding measurements is NOT calibrated.
+Those rows are true PAPER inches, and "12.50 in" sitting in a list of totals looks exactly like a
+real measurement. The plan only asked for the legacy note; this is the same class of problem and
+the same answer - say what the number is rather than let it be misread.
+
+Ruling: the panel rebuilds ONLY while it is visible, plus on `documentChanged` and on tab change.
+Walking every annotation on every page is not free, and the panel must not cost anything to users
+who never open it. It catches up when shown, which was verified by hiding it, measuring, and
+reopening.
+
+Ruling: the totals block is `Qt.PlainText` and the tree holds plain strings. The unit comes from
+whatever the user typed at calibration, and a QLabel defaults to rich text - a unit containing
+markup must not be able to render. Low stakes here (the typist is the reader), but a habit worth
+keeping where any stored string reaches a label.
+
+Grand totals are summed per (kind, unit) and never across units - review focus 4. A drawing
+calibrated in feet on the plan and millimetres on the detail must never produce one figure
+spanning both.
+
+Shortcut F9, beside the other dock toggles (F4 Pages, F6 Form Fields, F7 Properties,
+F8 Bookmarks). Uses the dock's own `toggleViewAction`, as the existing comment in `_build_menubar`
+insists - hand-rolling it with `triggered -> setVisible` binds the no-argument overload.
+
+Verification by hand, all confirmed by Kev: totals grouped and the units kept apart; adding a
+measurement with the panel open updated it immediately and Ctrl+Z took it back down; hiding the
+panel, measuring, and reopening showed current figures rather than stale ones; an uncalibrated
+page produced the paper-inches warning; a pre-1.0.15 drawing produced the "predate labelling"
+note.

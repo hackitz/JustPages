@@ -312,6 +312,67 @@ check("identity of a real 1.0.16 measurement re-saved by this build",
 check("identity of something else", main.measure_identity("Highlight", None), None)
 check("identity of nothing", main.measure_identity(None, None), None)
 
+# ---- takeoff: collecting measurements into totals ----
+# A wrong total is more expensive than an absent one, so the rules here are
+# strict: nothing is added to anything it is not the same KIND and the same
+# UNIT as, and a measurement with no name is reported as unnamed rather than
+# quietly folded into something else.
+_rows = [
+    {"page": 0, "label": "kitchen floor", "kind": "area", "value": 12.5, "unit": "ft", "xref": 1, "legacy": False},
+    {"page": 0, "label": "kitchen floor", "kind": "area", "value": 7.5, "unit": "ft", "xref": 2, "legacy": False},
+    {"page": 0, "label": "kitchen floor", "kind": "length", "value": 3.0, "unit": "ft", "xref": 3, "legacy": False},
+    {"page": 1, "label": "", "kind": "length", "value": 2.0, "unit": "ft", "xref": 4, "legacy": True},
+    {"page": 2, "label": "trim", "kind": "length", "value": 1000.0, "unit": "mm", "xref": 5, "legacy": False},
+]
+_g = main.group_takeoff(_rows)
+check("groups by label and kind", len(_g), 4)
+check("areas total",
+      [g["total"] for g in _g if g["label"] == "kitchen floor" and g["kind"] == "area"],
+      [20.0])
+check("lengths are not added to areas",
+      [g["total"] for g in _g if g["label"] == "kitchen floor" and g["kind"] == "length"],
+      [3.0])
+check("an unlabelled row groups as Unlabelled",
+      [g["label"] for g in _g if g["rows"][0]["legacy"]], ["Unlabelled"])
+check("a different unit never joins another group",
+      sorted(set(g["unit"] for g in _g)), ["ft", "mm"])
+check("group counts its rows",
+      [g["count"] for g in _g if g["label"] == "kitchen floor" and g["kind"] == "area"],
+      [2])
+check("group keeps the rows it totalled",
+      [len(g["rows"]) for g in _g if g["label"] == "kitchen floor" and g["kind"] == "area"],
+      [2])
+check("empty input", main.group_takeoff([]), [])
+
+# Unlabelled is the absence of a name, not a name. It sorts LAST, under the
+# things the estimator actually named, however the alphabet would order it.
+check("sorted by label then kind, with Unlabelled last",
+      [(g["label"], g["kind"]) for g in _g],
+      [("kitchen floor", "area"), ("kitchen floor", "length"),
+       ("trim", "length"), ("Unlabelled", "length")])
+
+# Typing the same thing with different capitals is a typo, not two things.
+# The first spelling seen is the one shown, so the panel reads the way the
+# user wrote it rather than in some normalised form they never typed.
+_case = [
+    {"page": 0, "label": "Wall", "kind": "length", "value": 2.0, "unit": "ft", "xref": 1, "legacy": False},
+    {"page": 0, "label": "wall", "kind": "length", "value": 3.0, "unit": "ft", "xref": 2, "legacy": False},
+    {"page": 0, "label": " wall ", "kind": "length", "value": 5.0, "unit": "ft", "xref": 3, "legacy": False},
+]
+check("Wall and wall and ' wall ' are one group, shown as first typed",
+      [(g["label"], g["total"], g["count"]) for g in main.group_takeoff(_case)],
+      [("Wall", 10.0, 3)])
+
+# Same name, same kind, different units: two groups. Summing feet and
+# millimetres would be the single worst thing this function could do.
+_units = [
+    {"page": 0, "label": "trim", "kind": "length", "value": 10.0, "unit": "ft", "xref": 1, "legacy": False},
+    {"page": 1, "label": "trim", "kind": "length", "value": 3000.0, "unit": "mm", "xref": 2, "legacy": False},
+]
+check("feet and millimetres under one name stay apart",
+      [(g["unit"], g["total"]) for g in main.group_takeoff(_units)],
+      [("ft", 10.0), ("mm", 3000.0)])
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))

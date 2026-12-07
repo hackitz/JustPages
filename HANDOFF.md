@@ -205,6 +205,39 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-05 — the desktop now matches the pin, and the PyMuPDF 2.x question is parked
+
+**Both outstanding desktop-only items from 2026-12-03 are closed.**
+- `%LOCALAPPDATA%\Programs\Python\Python312\python.exe` DOES exist on the desktop
+  (Python 3.12.10). So making `build-msix.ps1` throw instead of silently falling back to PATH
+  `python` is now safe to do — it will not stop the desktop building. Still to do.
+- `pip install -r requirements.txt` run on that interpreter by FULL PATH (not `python`, which is
+  how this went wrong the first time). The desktop moved PyMuPDF 2.1 -> 1.28.0,
+  PySide6 6.12.0 -> 6.11.1, numpy 2.5.5 -> 2.5.3. Both machines now match the pin, so a build
+  from either produces the same binary. `test_logic.py` passes on the downgraded set.
+
+**Four packages on the desktop are now broken, and none of them are JustPages'.** pip warned that
+`pymupdf4llm 2.1`, `pymupdf-layout 2.1`, `pyside6-pdf 6.12.0.140` and `pyside6-webengine
+6.12.0.140` all pin the versions we just downgraded. JustPages imports only `fitz`, `QtCore`,
+`QtGui`, `QtWidgets`, `QtPrintSupport` and `QtNetwork`, so it is unaffected — but any OTHER
+project on that machine using those four is broken until they are reinstalled. The clean long-term
+answer is a dedicated virtualenv for JustPages builds; not done, not urgent.
+
+**FOLLOW-UP, deliberately parked: move to PyMuPDF 2.x and PySide6 6.12, as its own release.**
+Do it ALONE — not bundled with features. Why it is worth doing eventually:
+- The package customers are running IS the 2.1 set (1.0.14.0 was built on the desktop with
+  PyMuPDF 2.1 / numpy 2.5.5 and has been live without complaint), so 1.28.0 is now arguably the
+  less field-tested of the two.
+- PySide6 6.12 carries real bug fixes, and the direction of travel only goes one way.
+Why it is not a version bump:
+- **PyMuPDF 2.x deprecates `import fitz` in favour of `import pymupdf`,** with a FutureWarning on
+  every launch. `main.py` uses `fitz` throughout, so this is a rename across the whole file. It
+  wants its own commit, its own full manual pass and its own release.
+- Both versions wrap the SAME MuPDF 1.28.6 engine, so nothing in CLAUDE.md's rendering, redaction
+  or annotation notes changes either way. The upgrade buys no PDF behaviour — which is exactly
+  why it must not be smuggled in alongside features that do.
+
+
 ### 2026-12-05 — 1.0.16.0 SUBMITTED. The stuck button was the uploaded package, not the data
 - **The fix: remove the package from the submission, then upload it again.** The button went
   blue at once. Everything else tried first had failed - saving every page again, a full machine

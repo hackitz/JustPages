@@ -720,6 +720,47 @@ def format_area(pts2, scale, unit):
     return "%.2f in²" % (pts2 / (72.0 ** 2))
 
 
+def group_takeoff(rows):
+    """Total takeoff rows by name, kind and unit. Returns a list of groups.
+
+    Three rules, each here because breaking it produces a number nobody can
+    justify:
+
+    - KIND is part of the key, so a length is never added to an area.
+    - UNIT is part of the key, so feet and millimetres under one name stay
+      apart. Calibration is per page, and one drawing may well mix them.
+    - A measurement with no name groups under "Unlabelled" and sorts LAST. It
+      is the absence of a name, not a name, and it must never vanish into
+      something the estimator did name.
+
+    Names match without regard to case or surrounding space - typing "Wall"
+    once and "wall" nine times is a typo, not two things - but the FIRST
+    spelling seen is the one reported, so the totals read the way they were
+    typed rather than in some normalised form nobody wrote.
+    """
+    groups, order = {}, []
+    for r in rows:
+        name = (r.get("label") or "").strip()
+        kind = r.get("kind") or ""
+        unit = r.get("unit") or ""
+        key = (name.casefold(), kind, unit)
+        g = groups.get(key)
+        if g is None:
+            g = {"label": name or "Unlabelled", "kind": kind, "unit": unit,
+                 "total": 0.0, "count": 0, "rows": []}
+            groups[key] = g
+            order.append(key)
+        try:
+            g["total"] += float(r.get("value") or 0.0)
+        except (TypeError, ValueError):
+            pass        # a row we cannot read is still a row that exists
+        g["count"] += 1
+        g["rows"].append(r)
+    # not key[0] is True for the unnamed group, and True sorts after False
+    order.sort(key=lambda k: (not k[0], k[0], k[1], k[2]))
+    return [groups[k] for k in order]
+
+
 def encode_page_scale(scale, unit):
     """One page's calibration as a PDF string object, ready for xref_set_key.
 
@@ -1301,6 +1342,7 @@ class PdfDocument:
         self.measure_ends = "none"  # line ends for a distance measurement
         self.measure_weight = "normal"   # line width, which also sizes the ends
         self.measure_end_size = "normal" # head length, for drawn (open V) heads
+        self.show_measure_names = True   # print the human name above the number
 
     def open(self, path, password=None):
         ext = os.path.splitext(path)[1].lower()
@@ -3469,6 +3511,89 @@ class PdfDocument:
         except Exception:
             pass
 
+    @staticmethod
+    def _measure_geometry(annot):
+        """("length"|"area", the raw measure in points, centre point), or None.
+
+        ONE place, so the number printed on the sheet and the number totalled
+        in the panel can never come from different arithmetic. Returns points
+        and point-squared - the caller applies that page's scale.
+        """
+        verts = [(v[0], v[1]) for v in (annot.vertices or [])]
+        kind = annot.type[0]
+        if kind == fitz.PDF_ANNOT_POLY_LINE and len(verts) == 8:
+            # a drawn-head measurement: the measured points are fixed
+            # positions in the traced path, not its first and last vertex
+            i, j = ARROW_SHAFT_INDICES
+            a_pt, b_pt = verts[i], verts[j]
+            return ("length", point_distance(a_pt, b_pt),
+                    ((a_pt[0] + b_pt[0]) / 2, (a_pt[1] + b_pt[1]) / 2))
+        if kind == fitz.PDF_ANNOT_LINE and len(verts) >= 2:
+            return ("length", point_distance(verts[0], verts[-1]),
+                    ((verts[0][0] + verts[-1][0]) / 2,
+                     (verts[0][1] + verts[-1][1]) / 2))
+        if kind == fitz.PDF_ANNOT_POLYGON and len(verts) >= 3:
+            return ("area", polygon_area(verts),
+                    (sum(v[0] for v in verts) / len(verts),
+                     sum(v[1] for v in verts) / len(verts)))
+        return None
+
+    def takeoff_rows(self):
+        """Every measurement in the document, as rows ready for group_takeoff.
+
+        Recomputed from each shape's own geometry and its own page's scale -
+        never read back from the printed text. The number on the sheet is a
+        rendering; a total has to come from the thing being measured.
+
+        A measurement whose value box was deleted still has its shape, so it
+        still produces a row. A measurement with no marker at all (drawn
+        before 1.0.15) is included with legacy=True and recomputed at the
+        page's CURRENT scale, which may not be the scale it was drawn at -
+        the flag is there so the panel can say so rather than quietly folding
+        an unknowable number into a total.
+        """
+        rows = []
+        if not self.doc:
+            return rows
+        for i in range(self.page_count):
+            try:
+                page = self.doc[i]
+                annots = list(page.annots())
+            except Exception:
+                continue
+            scale, unit = self.page_scale(i)
+            for a in annots:
+                ident = self._measure_of(a)
+                if ident:
+                    role, _mid, name = ident
+                    if role != "m":
+                        continue        # the value box, not the measurement
+                    legacy = False
+                elif legacy_measure_kind((a.info or {}).get("content")):
+                    name, legacy = "", True
+                else:
+                    continue
+                geo = self._measure_geometry(a)
+                if geo is None:
+                    continue
+                kind, raw, _centre = geo
+                if scale:
+                    value = raw * scale if kind == "length" else raw * scale ** 2
+                else:
+                    # uncalibrated falls back to true PDF inches, exactly as
+                    # format_length and format_area do, and page_scale has
+                    # already reported the unit as "in" - so these rows can
+                    # never merge with a calibrated page's feet
+                    value = raw / 72.0 if kind == "length" else raw / (72.0 ** 2)
+                try:
+                    xref = a.xref
+                except Exception:
+                    xref = 0
+                rows.append({"page": i, "label": name, "kind": kind,
+                             "value": value, "unit": unit, "xref": xref,
+                             "legacy": legacy})
+        return rows
+
     def refresh_measurement_labels(self, page_index):
         """Rewrite the printed value of every marked measurement on a page.
 
@@ -3501,34 +3626,24 @@ class PdfDocument:
                 legacy += 1
         changed = 0
         for mkey, (shape, s_human) in shapes.items():
-            label, l_human = labels.get(mkey, (None, ""))
-            verts = [(v[0], v[1]) for v in (shape.vertices or [])]
-            kind = shape.type[0]
-            if kind == fitz.PDF_ANNOT_POLY_LINE and len(verts) == 8:
-                # a drawn-head measurement: the measured points are fixed
-                # positions in the traced path, not its first and last vertex
-                i, j = ARROW_SHAFT_INDICES
-                a_pt, b_pt = verts[i], verts[j]
-                text = format_length(point_distance(a_pt, b_pt), scale, unit)
-                content = "Distance: " + text
-                centre = ((a_pt[0] + b_pt[0]) / 2, (a_pt[1] + b_pt[1]) / 2)
-            elif kind == fitz.PDF_ANNOT_LINE and len(verts) >= 2:
-                text = format_length(point_distance(verts[0], verts[-1]),
-                                     scale, unit)
-                content = "Distance: " + text
-                centre = ((verts[0][0] + verts[-1][0]) / 2,
-                          (verts[0][1] + verts[-1][1]) / 2)
-            elif kind == fitz.PDF_ANNOT_POLYGON and len(verts) >= 3:
-                text = format_area(polygon_area(verts), scale, unit)
-                content = "Area: " + text
-                centre = (sum(v[0] for v in verts) / len(verts),
-                          sum(v[1] for v in verts) / len(verts))
-            else:
+            # the shape is authoritative for the name as well as the geometry:
+            # its label box follows it, so a rename can never half-apply
+            label = labels.get(mkey, (None, ""))[0]
+            geo = self._measure_geometry(shape)
+            if geo is None:
                 continue
+            kind, raw, centre = geo
+            if kind == "length":
+                text = format_length(raw, scale, unit)
+                content = "Distance: " + text
+            else:
+                text = format_area(raw, scale, unit)
+                content = "Area: " + text
             # The label follows the shape, not just the shape's value: dragging
             # a measurement across the page must not leave its number behind.
+            shown = self._label_text(text, s_human)
             try:
-                fs, want = self._label_rect(page, centre, text)
+                fs, want = self._label_rect(page, centre, shown)
             except Exception:
                 continue
             try:
@@ -3555,8 +3670,9 @@ class PdfDocument:
                     continue
                 linfo = dict(label.info or {})
                 l_stale = parse_measure_subject(linfo.get("subject")) is not None
-                same_text = linfo.get("content") == text
-                if (same_text and not l_stale
+                same_text = linfo.get("content") == shown
+                same_name = linfo.get("subject", "") == s_human
+                if (same_text and same_name and not l_stale
                         and fitz.Rect(label.rect).round() == want.round()):
                     continue
                 label.set_rect(want)
@@ -3564,8 +3680,8 @@ class PdfDocument:
                     label.update(fontsize=fs)
                 except Exception:
                     pass
-                linfo["content"] = text
-                linfo["subject"] = l_human
+                linfo["content"] = shown
+                linfo["subject"] = s_human
                 label.set_info(linfo)
                 label.update()
                 self._mark_measure(label, "l", mkey)
@@ -3576,13 +3692,18 @@ class PdfDocument:
             self.dirty = True
         return (changed, legacy)
 
-    def measure_distance(self, page_index, p1, p2):
+    def measure_distance(self, page_index, p1, p2, label=""):
+        """Draw a distance measurement. `label` is the human name for it.
+
+        Note the two senses of the word: `label` is what the user calls this
+        thing ("kitchen floor"), `value` is the number drawn on the sheet.
+        """
         self._snapshot()
         page = self.doc[page_index]
         a, b = fitz.Point(p1), fitz.Point(p2)
         dist = point_distance((a.x, a.y), (b.x, b.y))
         scale, unit = self.page_scale(page_index)
-        label = format_length(dist, scale, unit)
+        value = format_length(dist, scale, unit)
         col = self.measure_color or (0.85, 0.1, 0.1)
         if self.measure_ends in ("open", "arrows"):
             # Heads drawn as geometry, so their size is ours to choose rather
@@ -3602,47 +3723,68 @@ class PdfDocument:
             except Exception:
                 pass
         mkey = os.urandom(4).hex()
-        ln.set_info(content=f"Distance: {label}")
+        info = dict(ln.info or {})
+        info["content"] = f"Distance: {value}"
+        info["subject"] = label
+        ln.set_info(info)
         ln.update()
         self._mark_measure(ln, "m", mkey)
         mid = fitz.Point((a.x + b.x) / 2, (a.y + b.y) / 2)
-        self._label(page, mid, label, col, mkey)
+        self._label(page, mid, value, col, mkey, label)
         self.dirty = True
-        return label
+        return value
 
-    def measure_area(self, page_index, points):
+    def measure_area(self, page_index, points, label=""):
+        """Draw an area measurement. `label` is the human name for it."""
         self._snapshot()
         page = self.doc[page_index]
         pts = [fitz.Point(p) for p in points]
         area = polygon_area([(p.x, p.y) for p in pts])
         scale, unit = self.page_scale(page_index)
-        label = format_area(area, scale, unit)
+        value = format_area(area, scale, unit)
         poly = page.add_polygon_annot(pts)
         col = self.measure_color or (0.1, 0.4, 0.8)
         poly.set_colors(stroke=col, fill=col)
         poly.set_opacity(0.25)
         poly.set_border(width=1.5)
         mkey = os.urandom(4).hex()
-        poly.set_info(content=f"Area: {label}")
+        info = dict(poly.info or {})
+        info["content"] = f"Area: {value}"
+        info["subject"] = label
+        poly.set_info(info)
         poly.update()
         self._mark_measure(poly, "m", mkey)
         cx = sum(p.x for p in pts) / len(pts)
         cy = sum(p.y for p in pts) / len(pts)
-        self._label(page, fitz.Point(cx, cy), label, col, mkey)
+        self._label(page, fitz.Point(cx, cy), value, col, mkey, label)
         self.dirty = True
-        return label
+        return value
+
+    def _label_text(self, value, name):
+        """What a label box prints: the number, with the name above it.
+
+        One place, so a box drawn today and a box rewritten tomorrow read the
+        same. An unnamed measurement, or names switched off, prints the number
+        alone exactly as before.
+        """
+        if name and self.show_measure_names:
+            return "%s\n%s" % (name, value)
+        return value
 
     def _label_metrics(self, page, text):
         """(fontsize, half-width, half-height) for a label box, sized to the sheet.
 
         One place, so a label created today and a label rewritten tomorrow are
-        the same size. At 9pt this reproduces the original 48/7-per-character
-        box exactly.
+        the same size. At 9pt and one line this reproduces the original
+        48/7-per-character box exactly. Width follows the LONGEST line, so a
+        long name never clips the number underneath it.
         """
         fs = label_font_size(page.rect.width, page.rect.height,
                              self.label_scale)
-        half_w = max(5.3 * fs, 0.78 * fs * len(text)) / 2
-        return fs, half_w, fs
+        lines = (text or "").split("\n")
+        longest = max((len(ln) for ln in lines), default=0)
+        half_w = max(5.3 * fs, 0.78 * fs * longest) / 2
+        return fs, half_w, fs * len(lines)
 
     def _label_rect(self, page, point, text):
         fs, half_w, half_h = self._label_metrics(page, text)
@@ -3650,11 +3792,20 @@ class PdfDocument:
         return fs, self._to_page(page, fitz.Rect(v.x - half_w, v.y - half_h,
                                                  v.x + half_w, v.y + half_h))
 
-    def _label(self, page, point, text, color, mkey=None):
-        fs, rect = self._label_rect(page, point, text)
-        ft = page.add_freetext_annot(rect, text, fontsize=fs,
+    def _label(self, page, point, text, color, mkey=None, name=""):
+        """The box printing a measurement's value. `name` is the human label,
+        copied here so BOTH halves read "kitchen floor" in another reader's
+        comment list. The shape stays authoritative - refresh_measurement_labels
+        pushes the shape's name onto this box, never the other way round."""
+        shown = self._label_text(text, name)
+        fs, rect = self._label_rect(page, point, shown)
+        ft = page.add_freetext_annot(rect, shown, fontsize=fs,
                                      text_color=(1, 1, 1), fill_color=color,
                                      align=1, rotate=page.rotation)
+        if name:
+            info = dict(ft.info or {})
+            info["subject"] = name
+            ft.set_info(info)
         ft.update()
         if mkey:
             self._mark_measure(ft, "l", mkey)
@@ -6163,10 +6314,13 @@ class PageView(QGraphicsView):
             if legacy:
                 self.window()._maybe_legacy_notice(legacy)
         else:  # measure
-            label = self.doc.measure_distance(page_idx, (p1.x, p1.y), (p2.x, p2.y))
+            name = self.window()._ask_measure_label()
+            value = self.doc.measure_distance(page_idx, (p1.x, p1.y),
+                                              (p2.x, p2.y), name)
             self._rerender_page(page_idx)
             self.documentChanged.emit()
-            self.window().statusBar().showMessage(f"Distance: {label}", 4000)
+            said = f"Distance: {value}" + (f"   ({name})" if name else "")
+            self.window().statusBar().showMessage(said, 4000)
 
     def _add_area_point(self, sp):
         page_idx, _ = self._page_at(sp)
@@ -6200,10 +6354,12 @@ class PageView(QGraphicsView):
         self._clear_area()
         if page_idx is None:
             return
-        label = self.doc.measure_area(page_idx, [(p.x, p.y) for p in pts])
+        name = self.window()._ask_measure_label()
+        value = self.doc.measure_area(page_idx, [(p.x, p.y) for p in pts], name)
         self._rerender_page(page_idx)
         self.documentChanged.emit()
-        self.window().statusBar().showMessage(f"Area: {label}", 4000)
+        said = f"Area: {value}" + (f"   ({name})" if name else "")
+        self.window().statusBar().showMessage(said, 4000)
 
     def _clear_area(self):
         for it in self._area_items:
@@ -6792,6 +6948,10 @@ class MainWindow(QMainWindow):
         self._print_in_tabbar = bool(self._settings.get("print_in_tabbar", False))
         self._measure_label_scale = float(
             self._settings.get("measure_label_scale", 1.0) or 1.0)
+        self._last_measure_label = str(
+            self._settings.get("last_measure_label", "") or "")
+        self._measure_show_names = bool(
+            self._settings.get("measure_show_names", True))
         self._measure_ends = self._settings.get("measure_ends", "none")
         if self._measure_ends == "arrows":
             self._measure_ends = "open"     # the name this setting used to use
@@ -6848,6 +7008,7 @@ class MainWindow(QMainWindow):
 
         self._build_thumbnails()
         self._build_forms_panel()
+        self._build_takeoff_panel()
         self._build_properties_panel()
         self._build_reading_panel()
         self._build_toolbar()
@@ -7163,6 +7324,10 @@ class MainWindow(QMainWindow):
         self.act_bm_panel.setText("Bookmarks")
         self.act_bm_panel.setShortcut(QKeySequence("F8"))
         viewm.addAction(self.act_bm_panel)
+        self.act_takeoff_panel = self.takeoff_dock.toggleViewAction()
+        self.act_takeoff_panel.setText("Takeoff")
+        self.act_takeoff_panel.setShortcut(QKeySequence("F9"))
+        viewm.addAction(self.act_takeoff_panel)
 
         toolsm = mb.addMenu("&Tools")
         toolsm.addAction(self.act_select)
@@ -7323,6 +7488,12 @@ class MainWindow(QMainWindow):
                 lambda checked=False, m=mult: self._set_measure_label_scale(m))
             self._label_size_group.addAction(a)
             sizem.addAction(a)
+        a_names = QAction("Show Names on Measurements", self)
+        a_names.setCheckable(True)
+        a_names.setChecked(self._measure_show_names)
+        a_names.triggered.connect(
+            lambda checked: self._set_measure_show_names(checked))
+        constrm.addAction(a_names)
         endm = constrm.addMenu("Measurement Line Ends")
         self._ends_group = QActionGroup(self)
         for lbl, key in (("Plain line", "none"),
@@ -7442,6 +7613,32 @@ class MainWindow(QMainWindow):
             return
         self._choose_stamp(text.strip().upper())
 
+    def _ask_measure_label(self):
+        """Ask what this measurement IS. Returns the name, "" for none.
+
+        Pre-filled with the last one used, so measuring a run of walls is a
+        row of Enters rather than a row of decisions.
+
+        Cancel means "no name", NOT "throw the measurement away". By the time
+        this dialog appears the user has already accepted the line, and a
+        dialog must never be able to destroy finished work. Pressing Escape
+        BEFORE accepting is the way to abandon a measurement.
+        """
+        name, ok = QInputDialog.getText(
+            self, "Label this measurement",
+            "What is it?   (optional - leave blank for none)",
+            text=self._last_measure_label)
+        if not ok:
+            return ""
+        # one line, no runs of spaces, and bounded: this goes into a PDF
+        # string and into a column of totals
+        name = " ".join((name or "").split())[:80]
+        if name != self._last_measure_label:
+            self._last_measure_label = name
+            self._settings["last_measure_label"] = name
+            self._save_settings()
+        return name
+
     def _apply_measure_prefs(self, doc=None):
         """Push the measurement appearance preferences onto open documents."""
         docs = [doc] if doc is not None else [
@@ -7454,13 +7651,15 @@ class MainWindow(QMainWindow):
             d.measure_ends = self._measure_ends
             d.measure_weight = self._measure_weight
             d.measure_end_size = self._measure_end_size
+            d.show_measure_names = self._measure_show_names
 
-    def _set_measure_label_scale(self, mult):
-        self._measure_label_scale = float(mult)
-        self._settings["measure_label_scale"] = self._measure_label_scale
-        self._save_settings()
-        self._apply_measure_prefs()
-        # existing labels are resized in place, so the change is visible at once
+    def _resweep_labels(self, what):
+        """Rewrite every measurement label in the current document.
+
+        A change to how labels LOOK has to be visible at once - waiting until
+        the next edit would make the setting look broken. Shared by every such
+        setting, so they all behave the same and all land in one undo step.
+        """
         v = self.current_view()
         doc = self.current_doc()
         redrawn = 0
@@ -7472,9 +7671,26 @@ class MainWindow(QMainWindow):
                 v.relayout()
                 v.documentChanged.emit()
         self.statusBar().showMessage(
-            "Measurement label size set"
-            + (f" \u2014 {redrawn} label{'' if redrawn == 1 else 's'} resized"
+            what
+            + (f" \u2014 {redrawn} label{'' if redrawn == 1 else 's'} updated"
                if redrawn else ""), 4000)
+        return redrawn
+
+    def _set_measure_show_names(self, on):
+        self._measure_show_names = bool(on)
+        self._settings["measure_show_names"] = self._measure_show_names
+        self._save_settings()
+        self._apply_measure_prefs()
+        self._resweep_labels("Names on measurements "
+                             + ("shown" if self._measure_show_names
+                                else "hidden"))
+
+    def _set_measure_label_scale(self, mult):
+        self._measure_label_scale = float(mult)
+        self._settings["measure_label_scale"] = self._measure_label_scale
+        self._save_settings()
+        self._apply_measure_prefs()
+        self._resweep_labels("Measurement label size set")
 
     def _set_measure_ends(self, style):
         self._measure_ends = style if style in MEASURE_END_STYLES else "none"
@@ -8572,6 +8788,144 @@ class MainWindow(QMainWindow):
             self._update_undo_action()
             self.statusBar().showMessage("Pages reordered", 2000)
 
+    # ---- takeoff panel ----
+    def _build_takeoff_panel(self):
+        self.takeoff_dock = QDockWidget("Takeoff", self)
+        self.takeoff_dock.setFeatures(
+            QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+        self.takeoff_dock.setMinimumWidth(300)
+        self.takeoff_dock.setWidget(QWidget())
+        self.addDockWidget(Qt.RightDockWidgetArea, self.takeoff_dock)
+        # Walking every annotation on every page is not free, so the panel
+        # only rebuilds while it is actually on screen.
+        self.takeoff_dock.visibilityChanged.connect(
+            lambda shown: self._load_takeoff() if shown else None)
+        self.takeoff_dock.hide()
+
+    @staticmethod
+    def _takeoff_unit(kind, unit):
+        """How a unit READS for a given kind.
+
+        A row carries the LINEAR unit even for an area - `kind` is what says it
+        is an area - so the squared sign is added here, in the one place the
+        number is shown to a person. Getting this wrong puts "384.13 ft" on a
+        floor area, which is not a small cosmetic slip on a quote.
+        """
+        return (unit + "\u00b2") if kind == "area" else unit
+
+    def _load_takeoff(self):
+        if not getattr(self, "takeoff_dock", None):
+            return
+        if not self.takeoff_dock.isVisible():
+            return
+        container = QWidget()
+        lay = QVBoxLayout(container)
+
+        doc = self.current_doc()
+        rows = []
+        if doc and doc.doc:
+            try:
+                rows = doc.takeoff_rows()
+            except Exception:
+                rows = []
+
+        if not doc or not doc.doc:
+            lay.addWidget(QLabel("No document open."))
+            lay.addStretch(1)
+            self.takeoff_dock.setWidget(container)
+            return
+        if not rows:
+            none_yet = QLabel("Nothing measured on this drawing yet.\n\n"
+                              "Construction \u25b8 Calibrate Scale, then "
+                              "Measure Distance or Measure Area.")
+            none_yet.setWordWrap(True)
+            lay.addWidget(none_yet)
+            lay.addStretch(1)
+            self.takeoff_dock.setWidget(container)
+            return
+
+        tree = QTreeWidget()
+        tree.setColumnCount(3)
+        tree.setHeaderLabels(["What", "Total", "No."])
+        tree.setAlternatingRowColors(True)
+        for g in group_takeoff(rows):
+            unit = self._takeoff_unit(g["kind"], g["unit"])
+            top = QTreeWidgetItem([g["label"],
+                                   "%s %s" % (f"{g['total']:,.2f}", unit),
+                                   str(g["count"])])
+            bold = top.font(0)
+            bold.setBold(True)
+            for c in range(3):
+                top.setFont(c, bold)
+            for r in g["rows"]:
+                where = "page %d" % (r["page"] + 1)
+                if r["legacy"]:
+                    where += "   (before labelling)"
+                top.addChild(QTreeWidgetItem(
+                    [where, "%s %s" % (f"{r['value']:,.2f}", unit), ""]))
+            tree.addTopLevelItem(top)
+        tree.expandAll()
+        for c in range(3):
+            tree.resizeColumnToContents(c)
+        lay.addWidget(tree, 1)
+
+        # Grand totals per (kind, unit). Units are NEVER summed across groups:
+        # a drawing may be calibrated in feet on the plan and millimetres on
+        # the detail, and one figure spanning both would be meaningless.
+        grand = {}
+        for r in rows:
+            k = (r["kind"], r["unit"])
+            grand[k] = grand.get(k, 0.0) + r["value"]
+        lines = []
+        for kind, unit in sorted(grand):
+            what = "All areas" if kind == "area" else "All lengths"
+            lines.append("%s %s %s"
+                         % (what.ljust(12),
+                            f"{grand[(kind, unit)]:,.2f}".rjust(12),
+                            self._takeoff_unit(kind, unit)))
+        totals = QLabel("\n".join(lines))
+        # plain text, never rich text: the unit comes from whatever the user
+        # typed when calibrating, and that must not be able to render as markup
+        totals.setTextFormat(Qt.PlainText)
+        # fixed pitch so the figures line up under each other
+        mono = totals.font()
+        mono.setFamily("Consolas")
+        mono.setFixedPitch(True)
+        totals.setFont(mono)
+        lay.addWidget(QLabel("<b>Totals</b>"))
+        lay.addWidget(totals)
+
+        notes = []
+        n_legacy = sum(1 for r in rows if r["legacy"])
+        if n_legacy:
+            notes.append(
+                "%d measurement%s predate%s labelling, so %s listed under "
+                "Unlabelled. %s recomputed at the page's CURRENT scale, which "
+                "may not be the scale %s drawn at."
+                % (n_legacy, "" if n_legacy == 1 else "s",
+                   "s" if n_legacy == 1 else "",
+                   "it is" if n_legacy == 1 else "they are",
+                   "It is" if n_legacy == 1 else "They are",
+                   "it was" if n_legacy == 1 else "they were"))
+        raw = sorted(set(r["page"] + 1 for r in rows if r["unit"] == "in"))
+        if raw:
+            notes.append(
+                "Page%s %s %s not calibrated, so %s measurements are in PAPER "
+                "inches, not real distances. Calibrate %s page to get real "
+                "figures."
+                % ("" if len(raw) == 1 else "s",
+                   ", ".join(str(n) for n in raw),
+                   "is" if len(raw) == 1 else "are",
+                   "its" if len(raw) == 1 else "their",
+                   "that" if len(raw) == 1 else "each"))
+        for text in notes:
+            note = QLabel(text)
+            note.setWordWrap(True)
+            note.setTextFormat(Qt.PlainText)
+            lay.addWidget(note)
+
+        self.takeoff_dock.setWidget(container)
+
     # ---- forms panel (M4) ----
     def _build_forms_panel(self):
         self.forms_dock = QDockWidget("Form Fields", self)
@@ -9393,6 +9747,8 @@ class MainWindow(QMainWindow):
     def _on_doc_changed(self, view):
         self._update_undo_action()
         self._maybe_original_notice(view)
+        # a measurement added, moved or undone changes the totals
+        self._load_takeoff()
 
     def _remember_doc(self, view):
         p = getattr(view, "_src_path", None)
@@ -9575,6 +9931,7 @@ class MainWindow(QMainWindow):
     def on_tab_changed(self, index):
         self._load_thumbnails()
         self._load_forms()
+        self._load_takeoff()
         # the tab-bar Print button is pointless with nothing open
         if hasattr(self, "tabbar_print_btn"):
             self.tabbar_print_btn.setEnabled(self.tabs.count() > 0)
