@@ -205,6 +205,18 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-08 — 1.0.17.0 IS LIVE, and the listing was read back off the public page
+
+Certification passed overnight. The four listing sections were then read off the PUBLIC Store
+page, not the console, because this listing has silently discarded a save twice:
+
+- All five What's new lines are published verbatim.
+- Features 18, 19 and 20 are live, and feature 16 carries the reworded per-page-scale text.
+- The `(new, add it)` instruction text that shipped by accident in 1.0.14.0 is gone.
+- Additional licence terms do NOT appear on the apps.microsoft.com page at all — that field
+  surfaces only inside the Store app. Confirmed present in Partner Center instead. Do not
+  re-investigate this as a missing-save.
+
 ### 2026-12-07 — 1.0.17.0 SUBMITTED. Increment 2 of the takeoff work, and a stale certification note
 
 **What shipped into certification.** Takeoff Increment 2, all five tasks:
