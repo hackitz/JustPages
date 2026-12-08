@@ -79,7 +79,12 @@ package actually does? Check each one that the release touched:
 - **Additional licence terms** — if the licence model changed, this is the field
   that matters most. It is what a reviewer and a refund dispute read.
 - **Certification notes** (Supplemental info ▸ Additional Testing Information) —
-  a tester who is not told to try the new feature will not try it.
+  a tester who is not told to try the new feature will not try it. **Read the whole field,
+  not just the end.** It is product-level, not per-submission: it carries over silently and
+  nothing in the submission flow shows it to you. On 2026-12-07 it was found still describing
+  the licence model that died on 2026-11-05, and still introducing exporting as "new in this
+  version" — that was 1.0.9.0. It is what a reviewer reads, and what a refund dispute is
+  argued from.
 - The canonical copy in
   `folder-for-branding\HackitzLabs-HQ\01-Products\JustPages for Windows\Store Listing\`
   — update it in the same pass or the two drift.

@@ -169,10 +169,10 @@ When any row is `legacy`, the panel shows a line saying how many measurements pr
 
 ### Task 5: Release Increment 2
 
-- [ ] **Step 1: Large-document check** (review focus 5). Open a 100+ page set with many measurements, show the panel, and confirm the window stays responsive. If it stalls, cache `takeoff_rows` per document and invalidate on `documentChanged` — do not make the panel lazy per page, which would make totals wrong.
-- [ ] **Step 2:** `python test_logic.py` — all green.
-- [ ] **Step 3:** Work `RELEASE-CHECKLIST.md` end to end, all nine steps.
-- [ ] **Step 4: What's new copy**
+- [x] **Step 1: Large-document check** (review focus 5). Open a 100+ page set with many measurements, show the panel, and confirm the window stays responsive. If it stalls, cache `takeoff_rows` per document and invalidate on `documentChanged` — do not make the panel lazy per page, which would make totals wrong.
+- [x] **Step 2:** `python test_logic.py` — all green.
+- [x] **Step 3:** Work `RELEASE-CHECKLIST.md` end to end, all nine steps.
+- [x] **Step 4: What's new copy**
 
 ```
 Added: a Takeoff panel - every measurement on the drawing, grouped by what you labelled it, with totals per label. Feet and square feet are never added together.

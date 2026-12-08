@@ -179,3 +179,32 @@ measurement with the panel open updated it immediately and Ctrl+Z took it back d
 panel, measuring, and reopening showed current figures rather than stale ones; an uncalibrated
 page produced the paper-inches warning; a pre-1.0.15 drawing produced the "predate labelling"
 note.
+
+---
+
+## Task 5 - release Increment 2 (1.0.17.0 submitted 2026-12-07)
+
+Step 1, the large-document check, needed a document that did not exist, so one was generated:
+`make_takeoff_stress.py` builds a 120-page, 600-measurement set using main.py's OWN encoder
+functions lifted out by AST, so the fixture cannot drift from the format the app writes. Every
+tenth page is uncalibrated and the rest alternate feet and millimetres, so the panel has to keep
+three kinds of thing apart at once. The panel handled it without stalling; no caching or
+debouncing was needed, so none was added. The generator is tracked, the 0.4 MB PDF is not.
+
+Found during the release, NOT in the app: the Partner Center Certification notes still described
+the licence model that died on 2026-11-05 ("free to read one document at a time"), contradicting
+the live Additional licence terms for a month. The field is product-level and carries over
+silently; nothing in the submission flow shows it. Fixed, and RELEASE-CHECKLIST.md step 5 now
+says to read the whole field rather than assume it is current. This is the second time a listing
+field has quietly gone stale, after the feature-15 mishap - the checklist's read-everything-back
+rule earns its place again.
+
+Deviation from the plan worth recording: Tasks 2, 3 and 4 were committed as ONE commit, not
+three. The three commit commands were handed over but never run, and by the time that was noticed
+the changes were interleaved in main.py. Splitting them back apart would have been patch surgery
+with a real chance of producing a commit that does not run. The ledger records them separately,
+which is what the separate commits were for.
+
+Increment 2 is complete. Increment 3 (CSV export and the flatten warning) starts from a hard
+constraint discovered here: product features are at 20, Partner Center's maximum, so anything
+new must retire an existing one.

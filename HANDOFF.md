@@ -205,6 +205,58 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-07 — 1.0.17.0 SUBMITTED. Increment 2 of the takeoff work, and a stale certification note
+
+**What shipped into certification.** Takeoff Increment 2, all five tasks:
+- The machine marker moved OFF annotation `Subject` onto a private key `JustPagesMeasure`, so
+  other PDF readers show the human label instead of `JP1|m|3f2a1b9c|`. Files from 1.0.15/1.0.16
+  keep working; `refresh_measurement_labels` migrates an old marker into the label it carried the
+  first time it touches a measurement.
+- A measurement now has a NAME. One prompt after you accept it, pre-filled with the last name
+  used. Names print on the sheet above the figure, behind `Construction > Show Names on
+  Measurements`. Cancel on that prompt means "no name", never "discard" - the line is already
+  accepted by then.
+- `takeoff_rows` + `group_takeoff`: totals by name, kind and unit. A length is never added to an
+  area, feet are never added to millimetres, and "Unlabelled" sorts last.
+- `View > Takeoff` (F9) shows it, and says what it cannot vouch for: pre-labelling measurements,
+  and uncalibrated pages whose figures are PAPER inches.
+
+**Verified, meaning someone watched it happen:** 127 logic cases green; five-point manual pass on
+a real file (save, reopen, drag an end handle, read the comment list in Edge, open a 1.0.15/16
+drawing); the panel driven on a generated 120-page / 600-measurement set without stalling; and the
+same five features clicked again in the BUILT exe before upload, not just from source.
+
+**Unverified:** that 1.0.17.0 passes certification. "Open with" (1.0.9.0) still never checked.
+
+**The real find was in Partner Center, not the app.** The Certification notes - product-level,
+under Supplemental info, carried silently from submission to submission - still told reviewers
+JustPages is "free to read one document at a time" and that the unlock "enables opening several
+documents at once". That model died on 2026-11-05. The live Additional licence terms had said the
+opposite for a month. Nothing in the submission flow surfaces that field; you only see it if you
+open it. Corrected in submission 22, together with test steps still calling exporting "new in this
+version" (that was 1.0.9.0). **Add the certification notes to what step 5 of the checklist makes
+you re-read.**
+
+Two record corrections, both from reading Partner Center rather than trusting our own copy:
+- The AGPL Additional licence terms have been LIVE since 1.0.16.0; the canonical listing file
+  still carried a bold "NOT YET ENTERED". Cleared.
+- The What's new for 1.0.14.0-1.0.16.0 was never recorded anywhere - typed straight into the
+  console each time. 1.0.16.0's has now been read off the live submission and written down;
+  1.0.14.0's is gone, overwritten in place.
+
+**Product features are at 20, which is Partner Center's maximum.** Increment 3 cannot add one
+without retiring one.
+
+**Release mechanics that went right and are worth repeating:** built on the laptop (not
+files-on-demand, so no placeholder race); committed the feature work BEFORE building, then
+committed the version bump separately, then tagged - so `v1.0.17.0` points at the source that
+actually built the package; read every edited listing field back after a full page reload.
+
+**Open:** confirm 1.0.17.0 passes and goes live. Make `build-msix.ps1` throw instead of falling
+back to PATH `python` - safe now, the desktop was confirmed to have the pinned interpreter on
+2026-12-06. Then Increment 3: CSV export and the flatten warning.
+
+
 ### 2026-12-05 — the desktop now matches the pin, and the PyMuPDF 2.x question is parked
 
 **Both outstanding desktop-only items from 2026-12-03 are closed.**
