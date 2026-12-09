@@ -54,8 +54,10 @@ contents, and it remembers versions from submissions that were never published. 
 2026-12-01 a `-NoBump` rebuild of 1.0.13.0 was refused on exactly that and had to be
 rebuilt as 1.0.14.0. `-NoBump` is a local-testing flag only.
 
-The bump edits `main.py`. On the desktop there is no git, so that change reaches the
-laptop by Nextcloud and must be committed from there.
+**Git runs on the LAPTOP only — never the desktop.** Commits, pushes and tags all happen
+there, whichever machine did the work or the build. The version bump edits `main.py`, so
+when you build on the desktop that change reaches the laptop by Nextcloud sync and is
+committed from there. Step 7's push and tag are laptop commands too.
 
 ## 4. Run the BUILT app, not the source
 

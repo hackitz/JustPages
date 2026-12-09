@@ -205,6 +205,61 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-08 — 1.0.18.0 LIVE. Increment 3 of the takeoff work
+
+Certified in under an hour. Verified on the PUBLIC Store page, not the console: the CSV export
+product feature is live, "Add and edit links and bookmarks" is gone (retired to make room, at
+the 20-feature cap), and all four What's new lines are published verbatim.
+
+**What shipped:** export the takeoff to a spreadsheet, from Construction or from a button in
+the Takeoff panel; and a warning before a Final, Safe or Private copy destroys a takeoff.
+
+The CSV goes out at FULL precision rather than rounded, overriding the plan - a column that
+does not add up to its own subtotal is a file nobody trusts twice. Written UTF-8 with BOM,
+because Excel mangles BOM-less UTF-8 and this file exists to be opened in Excel.
+
+The warning covers THREE paths, not the two the plan named. Private Copy was the one nobody
+would predict: it keeps every measurement editable but strips each page's scale with the other
+private data, so the copy reads in paper inches - looking fine and being silently wrong.
+
+**Unverified:** nothing outstanding for this release. The website is still a release behind -
+the Takeoff panel card is there from 1.0.17.0, but nothing mentions the CSV export yet.
+
+**Next:** crash recovery, designed and planned 2026-12-08, shipping ALONE. Spec at
+`docs/superpowers/specs/2026-12-08-crash-recovery-design.md`, plan at
+`docs/superpowers/plans/2026-12-08-crash-recovery.md`. Kev approved both.
+
+
+### 2026-12-08 — IDEA, not scheduled: compare two drawings
+
+Came out of the recovery design (Kev, while deciding that a recovered file must not overwrite
+its original): if you keep both, you want to see what is different.
+
+**A PDF has no lines**, so "numbered rows showing what differs" - the way you diff a text file -
+has nothing to number on a drawing. Three different features hide under the word "compare":
+
+- **Pixel compare.** Render both pages and highlight where they differ. Works on anything.
+  Also flags noise: a re-saved PDF can light up regions through compression alone. Says WHERE,
+  never WHAT.
+- **Text compare.** Extract the words and diff them; numbered rows work. Right for a quote or
+  a contract, useless for a drawing where the difference is a measurement line.
+- **Annotation compare.** Compare what JustPages itself put there - measurements, names, pins,
+  stamps. Precise and nameable: "this copy has 'kitchen floor' 24'-0" and 11 others the
+  original does not."
+
+**For the recovery case the answer is annotation compare, and it is cheap** - `takeoff_rows`
+and `group_takeoff` already exist, so "what is in this one that is not in that one" is a small
+addition. Folded into the recovery increment if Kev wants it.
+
+**The full feature - pick any two PDFs, side by side, synced scrolling, visual highlights - is
+its own project**, bigger than the whole recovery increment: a second viewer, a synchronised
+scroll and zoom model, a diff renderer, a results panel. It wants its own brainstorm.
+
+Worth doing eventually on its own merits, not just for recovery: "what changed between Rev A
+and Rev B" is a question every builder on site asks, and nothing cheap answers it well. It fits
+the construction story the Store listing now leads with.
+
+
 ### 2026-12-08 — DECIDED: crash recovery is the next increment, after Increment 3 ships
 
 Kev asked what happens if the app dies mid-takeoff. Checked: **there is no autosave and no crash
