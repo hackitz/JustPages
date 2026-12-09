@@ -208,3 +208,82 @@ which is what the separate commits were for.
 Increment 2 is complete. Increment 3 (CSV export and the flatten warning) starts from a hard
 constraint discovered here: product features are at 20, Partner Center's maximum, so anything
 new must retire an existing one.
+
+---
+
+## Task 6 - CSV export (code done 2026-12-08, verified)
+
+Ruling, OVERRIDING the plan, decided by Kev: numbers go out at FULL precision, not rounded to
+2 dp with full-precision subtotals as the plan specified. That combination produces a file whose
+column visibly does not add up to its own subtotal, and a builder who adds a column and gets a
+different answer stops trusting the file - on a takeoff, that trust is the product. A CSV is data,
+not a printed report: the spreadsheet does the rounding, and rounding at export throws away
+precision the reader cannot get back. Each subtotal is accumulated from the very values printed
+above it, in that order, so SUM() equals it to the last digit.
+
+Deviation: a sixth column, `Row` (measurement / measurement-legacy / subtotal / total). The plan's
+five columns gave no way to tell a subtotal from a measurement - Label, Kind, Value and Unit are
+all filled in on both. A separate column keeps every other column cleanly typed and makes the file
+filterable and SUMIF-able.
+
+Deviation: a pre-labelling measurement is marked `measurement-legacy`. It was recomputed at the
+page's current scale, which may not be the scale it was drawn at. The panel says so on screen;
+dropping it on export would put an unmarked, possibly-wrong number into the file a quote is built
+from.
+
+Correction to my own work: the ft-vs-ft2 rule was duplicated. `MainWindow._takeoff_unit` held it
+for the panel, and the CSV first shipped writing "384.13 ft" against a floor area - the exact
+misreading that helper exists to prevent. Both now call one module-level `display_unit(kind, unit)`.
+Getting it right in one place and wrong in the other is worse than getting it wrong in both,
+because nobody notices.
+
+The file is written UTF-8 **with BOM**, unlike Export Annotation Summary. Excel misreads a
+BOM-less UTF-8 CSV and mangles a unit like m2. This file exists to be opened in Excel.
+
+The export is on `Construction > Export Takeoff (CSV)...` AND as a button in the Takeoff panel.
+The panel is where someone is looking at the numbers; a menu-only export is the kind of thing
+people never find.
+
+Error of mine, caught before it could mislead: the test I wrote asserted All lengths (ft) =
+26.19047619047619 when the three rows sum to 50.19047619047619. The test was wrong, not the code.
+Corrected before implementing, so the implementation was never bent to fit a bad expectation.
+
+Verification: 140 logic cases green, then the real path - exported from the app and the FILE BYTES
+read back rather than a screenshot trusted. First read showed area rows still saying "ft": the app
+had been launched before the change and still held the old code in memory. After a restart,
+"ft\u00b2" round-trips through the BOM'd file with no mojibake and lengths are untouched. That
+read is the only reason the stale-process export did not pass as correct.
+
+NOT exercised on a real file: several measurements sharing one name, so the subtotal-equals-its-rows
+property has only been proven by unit test and by inspection, not from the app. Every measurement
+in the test drawing was given a different name.
+
+---
+
+## Task 7 - warn before a copy destroys the takeoff (code done 2026-12-08, verified)
+
+The plan named two save paths. There are THREE, and the one it missed is the worst:
+
+- **Final Copy** (`save_flattened`) and **Safe Copy** (`create_safe_copy`) bake annotations into
+  the page. The numbers stay printed; the measurements stop existing.
+- **Private Copy** (`save_private`) keeps every measurement fully editable but strips each page's
+  scale along with the other private data - deliberately, so a recipient is not told what scale
+  the drawing was made at. The consequence nobody would predict: opened in JustPages, that copy
+  reads its measurements in PAPER INCHES. They look fine. They are silently wrong.
+
+One helper, `_confirm_takeoff_loss(doc, what)`, with `what` of "flatten" or "scale", because the
+two losses need different words. It asks NOTHING when the document holds no measurements - a
+warning that fires when there is nothing to lose is how people learn to click through warnings.
+
+Ruling: choosing "Export the takeoff first" and then cancelling the CSV dialog ABANDONS the save
+too. `export_takeoff` now returns a bool for this. Losing the takeoff while believing you had
+just saved it is the worst outcome available here, and it is the one a careless implementation
+produces by default.
+
+Why this task exists at all: nothing on the page changes. The copy looks identical. That is
+precisely why the loss would go unnoticed until someone needed to rebuild a quote from it.
+
+Verification by hand, all four confirmed by Kev: the warning names the count and Cancel writes
+nothing; "Export the takeoff first" then cancelling the CSV dialog abandons the save, and
+actually saving the CSV goes on to ask where to put the PDF; Private Copy shows the
+paper-inches wording instead; and a drawing with no measurements gets no warning at all.

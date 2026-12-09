@@ -205,6 +205,33 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-08 — DECIDED: crash recovery is the next increment, after Increment 3 ships
+
+Kev asked what happens if the app dies mid-takeoff. Checked: **there is no autosave and no crash
+recovery at all.** No timer, nothing written anywhere. A crash loses every change since the last
+Ctrl+S - measurements, calibration, and the in-memory undo history with them.
+
+This did not matter much before. Highlighting a few things and saving is a short loop. MEASURING
+is the first feature in this app where someone spends an hour before it occurs to them to save,
+and they are standing on a site while they do it.
+
+What IS safe: once a drawing has been saved even once, the whole takeoff lives inside the PDF -
+scale, markers, names. The exposure is only ever unsaved work.
+
+**The shape to build (next increment, its own release):** a recovery copy, the way Word does it.
+While the document is dirty, write the whole thing every few minutes to
+`%LOCALAPPDATA%\JustPages\recovery\`. On next launch, offer to open any recovery file found.
+Delete it on a clean save or a clean close.
+
+- **It must NEVER write to the user's original file.** Autosaving over a client's drawing would
+  be a worse bug than the one it fixes. `_protect_original` exists for a reason.
+- The care needed: serialising a 120-page set is not instant, and doing it on the UI thread would
+  stutter the app every few minutes. It wants to run on idle and skip while an edit is in flight.
+- Ship it ALONE. It is file-writing code - the category where a bug costs someone real work - so
+  it deserves a version where it is the only thing that changed. Same reasoning as parking the
+  PyMuPDF 2.x move.
+
+
 ### 2026-12-08 — 1.0.17.0 IS LIVE, and the listing was read back off the public page
 
 Certification passed overnight. The four listing sections were then read off the PUBLIC Store

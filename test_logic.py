@@ -373,6 +373,65 @@ check("feet and millimetres under one name stay apart",
       [(g["unit"], g["total"]) for g in main.group_takeoff(_units)],
       [("ft", 10.0), ("mm", 3000.0)])
 
+# ---- takeoff: the CSV a quote gets built from ----
+# Numbers are written at FULL precision and the spreadsheet does the rounding.
+# A CSV is data, not a printed report: rounding here would throw away precision
+# the user cannot get back, and - worse - a column whose rows do not add up to
+# their own subtotal is a file nobody trusts twice.
+_csv_src = [
+    {"page": 0, "label": "wall", "kind": "length", "value": 24.011904761904763, "unit": "ft", "xref": 1, "legacy": False},
+    {"page": 0, "label": "wall", "kind": "length", "value": 24.178571428571427, "unit": "ft", "xref": 2, "legacy": False},
+    {"page": 1, "label": "floor", "kind": "area", "value": 384.13, "unit": "ft", "xref": 3, "legacy": False},
+    {"page": 2, "label": "", "kind": "length", "value": 2.0, "unit": "ft", "xref": 4, "legacy": True},
+    {"page": 3, "label": "trim", "kind": "length", "value": 1000.0, "unit": "mm", "xref": 5, "legacy": False},
+]
+_csv = main.takeoff_csv_rows(main.group_takeoff(_csv_src))
+
+check("csv header",
+      _csv[0], ["Row", "Label", "Kind", "Value", "Unit", "Page"])
+check("csv has a header, 5 measurements, 4 subtotals and 3 grand totals",
+      len(_csv), 1 + 5 + 4 + 3)
+check("csv empty input is the header alone",
+      main.takeoff_csv_rows([]), [["Row", "Label", "Kind", "Value", "Unit", "Page"]])
+
+# The property that makes the file trustworthy: SUM of the detail rows IS the
+# subtotal, to the last digit. Not approximately.
+_wall = [r for r in _csv if r[1] == "wall"]
+check("a subtotal is exactly the sum of its own detail rows",
+      [r for r in _wall if r[0] == "subtotal"][0][3],
+      sum(r[3] for r in _wall if r[0] == "measurement"))
+check("detail rows keep full precision, not 2 dp",
+      [r[3] for r in _wall if r[0] == "measurement"],
+      [24.011904761904763, 24.178571428571427])
+
+check("pages are numbered from 1, as the app shows them",
+      [r[5] for r in _csv if r[0] == "measurement" and r[1] == "floor"], [2])
+check("subtotal rows carry no page",
+      sorted(set(r[5] for r in _csv if r[0] == "subtotal")), [""])
+
+# A measurement drawn before labelling was recomputed at a scale that may not
+# be the one it was drawn at. The panel says so; the export must not drop it.
+check("a pre-labelling measurement is marked in the export",
+      [(r[0], r[1]) for r in _csv if r[0].startswith("measurement") and r[1] == "Unlabelled"],
+      [("measurement-legacy", "Unlabelled")])
+
+# Grand totals are per kind AND unit, and feet never join millimetres.
+check("grand totals, one per kind and unit, never merged",
+      [(r[1], r[2], r[3], r[4]) for r in _csv if r[0] == "total"],
+      [("All areas", "area", 384.13, "ft\u00b2"),
+       ("All lengths", "length", 50.19047619047619, "ft"),
+       ("All lengths", "length", 1000.0, "mm")])
+
+# The unit column is what a person reads, so an area says ft2, not ft. One
+# definition serves the panel and the export - getting it right in one place
+# and wrong in the other would be worse than getting it wrong in both.
+check("an area row reads in squared units",
+      sorted(set(r[4] for r in _csv if r[2] == "area")), ["ft\u00b2"])
+check("a length row is untouched",
+      sorted(set(r[4] for r in _csv if r[2] == "length")), ["ft", "mm"])
+check("display unit squares an area", main.display_unit("area", "m"), "m\u00b2")
+check("display unit leaves a length alone", main.display_unit("length", "m"), "m")
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))

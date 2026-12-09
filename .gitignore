@@ -51,3 +51,9 @@ takeoff-check*.pdf
 JustPages-takeoff-test.pdf
 check_takeoff.py
 takeoff-stress.pdf
+# outputs produced while testing the export and the copy warnings
+*_takeoff.csv
+*_final.pdf
+*_private.pdf
+*_safe.pdf
+*_smaller.pdf

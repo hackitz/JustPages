@@ -69,7 +69,7 @@ from PySide6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 APP_TITLE = "JustPages — PDF Reader and Editor"
-APP_VERSION = "1.0.17"   # kept in sync with AppxManifest.xml by build-msix.ps1
+APP_VERSION = "1.0.18"   # kept in sync with AppxManifest.xml by build-msix.ps1
 # Where the Corresponding Source for THIS build is published. The AGPL requires
 # that anyone who receives the program can get the matching source, so this must
 # point at a public repository holding the tag for the shipped version.
@@ -759,6 +759,61 @@ def group_takeoff(rows):
     # not key[0] is True for the unnamed group, and True sorts after False
     order.sort(key=lambda k: (not k[0], k[0], k[1], k[2]))
     return [groups[k] for k in order]
+
+
+def display_unit(kind, unit):
+    """How a unit READS for a given kind, wherever a person will see it.
+
+    A takeoff row carries the LINEAR unit even for an area - `kind` is what
+    says it is an area - so the squared sign is added here. One definition,
+    used by the panel and by the CSV: "384.13 ft" against a floor area is not
+    a cosmetic slip on a quote, and it would be worse to get it right in one
+    place and wrong in the other.
+    """
+    return (unit + "\u00b2") if kind == "area" else unit
+
+
+def takeoff_csv_rows(groups):
+    """The takeoff as spreadsheet rows: a header, then each group's
+    measurements followed by its subtotal, then a grand total per kind and
+    unit.
+
+    Numbers go out at FULL precision and the spreadsheet does the rounding. A
+    CSV is data, not a printed report: rounding here would throw away precision
+    the reader cannot get back, and a column whose rows do not add up to their
+    own subtotal is a file nobody trusts twice. Each subtotal is accumulated
+    from the very values printed above it, in that order, so SUM() over those
+    rows equals it to the last digit.
+
+    The Row column exists so a subtotal is never mistaken for a measurement -
+    every other column is filled in on both - and so the file can be filtered
+    and SUMIF'd. A measurement drawn before labelling existed is marked
+    `measurement-legacy`: it was recomputed at the page's current scale, which
+    may not be the scale it was drawn at, and an unmarked number like that has
+    no place in a file somebody builds a quote from.
+    """
+    out = [["Row", "Label", "Kind", "Value", "Unit", "Page"]]
+    grand = {}
+    for g in groups:
+        unit_shown = display_unit(g["kind"], g["unit"])
+        subtotal = 0.0
+        for r in g["rows"]:
+            try:
+                value = float(r.get("value") or 0.0)
+            except (TypeError, ValueError):
+                value = 0.0
+            subtotal += value      # the exact rows above, in the order printed
+            out.append(["measurement-legacy" if r.get("legacy") else "measurement",
+                        g["label"], g["kind"], value, unit_shown,
+                        int(r.get("page") or 0) + 1])
+        out.append(["subtotal", g["label"], g["kind"], subtotal, unit_shown, ""])
+        key = (g["kind"], g["unit"])
+        grand[key] = grand.get(key, 0.0) + subtotal
+    for kind, unit in sorted(grand):
+        out.append(["total",
+                    "All areas" if kind == "area" else "All lengths",
+                    kind, grand[(kind, unit)], display_unit(kind, unit), ""])
+    return out
 
 
 def encode_page_scale(scale, unit):
@@ -7470,6 +7525,9 @@ class MainWindow(QMainWindow):
         self.tool_group.addAction(a_csel)
         constrm.addAction(a_csel)
         constrm.addSeparator()
+        a_take = QAction("Export Takeoff (CSV)…", self)
+        a_take.triggered.connect(self.export_takeoff)
+        constrm.addAction(a_take)
         a_sum = QAction("Export Annotation Summary…", self)
         a_sum.triggered.connect(self.export_summary)
         constrm.addAction(a_sum)
@@ -7759,6 +7817,106 @@ class MainWindow(QMainWindow):
                 f"there are shown in inches{extra}", 5000)
             if legacy:
                 self._maybe_legacy_notice(legacy)
+
+    def export_takeoff(self):
+        """Write the takeoff to a CSV a quote can be built from."""
+        doc = self.current_doc()
+        if not doc or not doc.doc:
+            return False
+        try:
+            rows = doc.takeoff_rows()
+        except Exception as e:
+            QMessageBox.critical(self, "Export failed", str(e))
+            return False
+        if not rows:
+            QMessageBox.information(
+                self, "Export Takeoff",
+                "Nothing measured on this drawing yet.\n\n"
+                "Calibrate a page, then measure distances or areas.")
+            return False
+        groups = group_takeoff(rows)
+        base = doc.path or doc.source_path
+        default = (os.path.splitext(base)[0] + "_takeoff.csv") if base else ""
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Takeoff", default, "CSV file (*.csv)")
+        if not path:
+            return False
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        try:
+            # utf-8-SIG, not plain utf-8: Excel misreads a BOM-less UTF-8 CSV,
+            # and a unit like m² comes out mangled. This file is opened in
+            # Excel by definition.
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f)
+                for row in takeoff_csv_rows(groups):
+                    w.writerow(row)
+        except Exception as e:
+            QMessageBox.critical(self, "Export failed", str(e))
+            return False
+        legacy = sum(1 for r in rows if r.get("legacy"))
+        note = ("" if not legacy else
+                f"  {legacy} measurement{'' if legacy == 1 else 's'} predating "
+                "labelling are marked in the file")
+        self.statusBar().showMessage(
+            f"Exported {len(rows)} measurement"
+            f"{'' if len(rows) == 1 else 's'} in {len(groups)} group"
+            f"{'' if len(groups) == 1 else 's'} to "
+            f"{os.path.basename(path)}.{note}", 7000)
+        return True
+
+    def _confirm_takeoff_loss(self, doc, what):
+        """Ask before a copy throws the takeoff away. True means go ahead.
+
+        `what` is "flatten" - the measurements are baked into the page and
+        stop being measurements - or "scale", where they survive but the page
+        calibration does not, so JustPages reads them in paper inches.
+
+        Both need saying out loud for the same reason: the numbers still LOOK
+        right on the copy. Nothing on the page changes. That is exactly why
+        losing the takeoff this way would go unnoticed until someone needed to
+        rebuild a quote from it.
+        """
+        try:
+            n = len(doc.takeoff_rows())
+        except Exception:
+            n = 0
+        if not n:
+            return True             # nothing to lose, so nothing to ask about
+        many = "" if n == 1 else "s"
+        if what == "flatten":
+            body = (f"This copy will have the {n} measurement{many} on this "
+                    "drawing baked into the page.\n\n"
+                    "The numbers stay printed on the sheet, but they stop "
+                    "being measurements: the Takeoff panel will be empty in "
+                    "the copy, and the totals cannot be rebuilt from it.\n\n"
+                    "Your open document is not changed.")
+        else:
+            body = (f"This copy keeps the {n} measurement{many} on this "
+                    "drawing, but removes each page's scale along with the "
+                    "other private information.\n\n"
+                    "Opened in JustPages, the copy reads those measurements "
+                    "in paper inches rather than real units, until someone "
+                    "calibrates it again.\n\n"
+                    "Your open document is not changed.")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("The takeoff will not survive this copy")
+        box.setText(body)
+        export = box.addButton("Export the takeoff first…",
+                               QMessageBox.ActionRole)
+        go = box.addButton("Continue", QMessageBox.AcceptRole)
+        box.addButton("Cancel", QMessageBox.RejectRole)
+        box.setDefaultButton(export)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is export:
+            # If the export did not actually happen - they cancelled the file
+            # dialog, or it failed - do NOT then go on to destroy the takeoff.
+            # Losing it while believing you had saved it is the worst outcome
+            # available here.
+            return bool(self.export_takeoff())
+        return clicked is go
 
     def export_summary(self):
         doc = self.current_doc()
@@ -8205,6 +8363,8 @@ class MainWindow(QMainWindow):
         box.exec()
         if box.clickedButton() is not make:
             return
+        if not self._confirm_takeoff_loss(doc, "flatten"):
+            return
         default = ""
         base = doc.path or doc.source_path
         if base:
@@ -8246,6 +8406,8 @@ class MainWindow(QMainWindow):
         doc = self.current_doc()
         if not doc or not doc.doc:
             return
+        if not self._confirm_takeoff_loss(doc, "flatten"):
+            return
         path = self._ask_save_path("Save Final Copy As", "_final.pdf")
         if not path:
             return
@@ -8280,6 +8442,8 @@ class MainWindow(QMainWindow):
     def save_private_copy(self):
         doc = self.current_doc()
         if not doc or not doc.doc:
+            return
+        if not self._confirm_takeoff_loss(doc, "scale"):
             return
         path = self._ask_save_path("Save Private Copy As", "_private.pdf")
         if not path:
@@ -8802,16 +8966,7 @@ class MainWindow(QMainWindow):
             lambda shown: self._load_takeoff() if shown else None)
         self.takeoff_dock.hide()
 
-    @staticmethod
-    def _takeoff_unit(kind, unit):
-        """How a unit READS for a given kind.
-
-        A row carries the LINEAR unit even for an area - `kind` is what says it
-        is an area - so the squared sign is added here, in the one place the
-        number is shown to a person. Getting this wrong puts "384.13 ft" on a
-        floor area, which is not a small cosmetic slip on a quote.
-        """
-        return (unit + "\u00b2") if kind == "area" else unit
+    _takeoff_unit = staticmethod(display_unit)
 
     def _load_takeoff(self):
         if not getattr(self, "takeoff_dock", None):
@@ -8894,6 +9049,11 @@ class MainWindow(QMainWindow):
         totals.setFont(mono)
         lay.addWidget(QLabel("<b>Totals</b>"))
         lay.addWidget(totals)
+        # the panel is where someone is looking at these numbers, so the way
+        # to get them out belongs here as well as in the menu
+        out = QPushButton("Export to CSV…")
+        out.clicked.connect(self.export_takeoff)
+        lay.addWidget(out)
 
         notes = []
         n_legacy = sum(1 for r in rows if r["legacy"])

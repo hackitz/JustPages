@@ -190,18 +190,18 @@ Added: name a measurement as you place it, and the name is what other PDF reader
 **Interfaces:**
 - Produces: `takeoff_csv_rows(groups) -> list[list]` — header, then a row per measurement, then a subtotal row per group, then grand totals. Pure: lists in, lists out.
 
-- [ ] **Step 1: Write the failing tests** — header is `["Label","Kind","Value","Unit","Page"]`; a two-measurement group yields 2 detail rows plus 1 subtotal; subtotal rows carry the group's total at full precision while detail rows round to 2 dp.
-- [ ] **Step 2: Run and watch them fail.**
-- [ ] **Step 3: Implement**, reusing the existing `csv` writer pattern from `export_summary`. `Export Annotation Summary` is left alone: it serves a different purpose.
-- [ ] **Step 4: Run and watch them pass.**
+- [x] **Step 1: Write the failing tests** — header is `["Label","Kind","Value","Unit","Page"]`; a two-measurement group yields 2 detail rows plus 1 subtotal; subtotal rows carry the group's total at full precision while detail rows round to 2 dp.
+- [x] **Step 2: Run and watch them fail.**
+- [x] **Step 3: Implement**, reusing the existing `csv` writer pattern from `export_summary`. `Export Annotation Summary` is left alone: it serves a different purpose.
+- [x] **Step 4: Run and watch them pass.**
 - [ ] **Step 5: Commit** — `git commit -m "feat(takeoff): export the takeoff to CSV"`
 
 ### Task 7: Warn before flattening destroys a takeoff
 
 **Files:** Modify `main.py` (`MainWindow.save_final_copy`, `MainWindow.save_safe_copy`)
 
-- [ ] **Step 1:** When the document has measurements, both paths warn plainly that the copy keeps the printed numbers but loses the takeoff, and offer **Export the takeoff first / Continue / Cancel**.
-- [ ] **Step 2: Verify by hand** — Final Copy on a drawing with measurements offers the export; on one without, no warning appears.
+- [x] **Step 1:** When the document has measurements, both paths warn plainly that the copy keeps the printed numbers but loses the takeoff, and offer **Export the takeoff first / Continue / Cancel**.
+- [x] **Step 2: Verify by hand** — Final Copy on a drawing with measurements offers the export; on one without, no warning appears.
 - [ ] **Step 3: Commit** — `git commit -m "feat(takeoff): warn that flattening destroys the takeoff, and offer the export"`
 
 ### Task 8: Release Increment 3
