@@ -74,6 +74,21 @@ def registry():
     return QSettings("HackitzLabs", "JustPages")
 
 
+def _masked(rec):
+    """The record with the licence key hidden.
+
+    `show` is the command you run while someone is watching, or whose output
+    you paste to ask for help. A licence key is a secret and has no business
+    scrolling past in either case - last four characters is enough to tell two
+    keys apart, which is all this view is for.
+    """
+    out = dict(rec)
+    k = str(out.get("key") or "")
+    if k:
+        out["key"] = ("*" * max(0, len(k) - 4)) + k[-4:]
+    return out
+
+
 def show():
     print("Qt AppDataLocation : %s" % BASE)
     print("app's data folder  : %s" % DIR)
@@ -97,7 +112,7 @@ def show():
             used = (int(time.time()) - int(rec["activated"])) // 86400
             print("  activated        : %d days ago (%s)"
                   % (used, rec.get("email") or "no email recorded"))
-        print("  raw              : %s" % rec)
+        print("  raw              : %s" % _masked(rec))
     else:
         print("  (no readable record - the app will treat this as a fresh trial)")
     print("registry firstRun  : %s" % registry().value("firstRun", "(absent)"))

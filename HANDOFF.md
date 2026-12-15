@@ -205,6 +205,67 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-15 — "Open each file in a new window is unchecked and ignored" was the licence gate, invisible
+
+Kev reported a bug: the File-menu preference was OFF, yet every PDF opened in its own window.
+It took a process listing and a dozen messages to find out **the app was working exactly as
+designed**. There is no bug in the setting.
+
+`open_file` computes `wants_new_window = self._open_in_new_window or not self._tabs_unlocked()`,
+and `_tabs_unlocked()` is `license_unlocked() or self.tabs.count() < FREE_TABS_LIMIT` with
+`FREE_TABS_LIMIT = 1`. So an UNLICENSED window already holding a document sends the next file
+to a new window whatever the preference says. That is the 2026-11-05 model working: reading is
+free in unlimited windows, a licence buys tabs.
+
+Ruled out along the way, worth not re-testing: Explorer's launch path (the single-instance
+handoff works correctly - before and after process listings showed the SAME pid, so the second
+process handed off and exited as intended), the `open_file` logic itself, and the association
+script.
+
+**Why the licence was missing:** the Store build keeps `license.json` and settings in its own
+sandboxed AppData (`%LOCALAPPDATA%\Packages\HackitzLabs.JustPages_32ap6wdydkwra\...`),
+separate from every source run. A licence activated while testing from source was never visible
+to the packaged build, whose 30-day trial had quietly ended. Re-entering the key fixed it.
+**If a licence ever goes missing again on a build it WAS activated on, that is a different and
+much more serious problem - a licence that vanishes across an update.**
+
+**The real defect is that none of this is said out loud.** The author of the app, with the
+setting in front of him, concluded it was broken. A customer has no chance: they untick the
+box, files keep opening in new windows, nothing mentions a licence, and the reasonable
+conclusion is that JustPages is buggy - not that there is something to buy. Bad experience and
+a lost sale at the exact moment the limitation is felt.
+
+**Agreed fix (Kev, 2026-12-15), both parts:**
+1. The checkbox stops lying. When tabs are locked it is forced on, so it shows ticked, disabled,
+   and labelled as required without a licence.
+2. The first time a file opens in a new window BECAUSE tabs are locked - not because the
+   preference asked - say so once, dismissibly, with an Unlock button.
+
+**BUILT AND VERIFIED 2026-12-15.** `_sync_new_window_act()` runs at menu build, after a toggle,
+and after any unlock, across every open window. The stored preference is NOT overwritten - it is
+still what the reader asked for and it comes back the moment a licence does.
+`_maybe_tabs_locked_notice()` fires only when `not self._open_in_new_window`, i.e. only when the
+licence forced the new window and the reader did not ask for it.
+
+Verified by hand in BOTH licence states (`python dev-trial.py expire` to reach "trial over"):
+licensed looks exactly as before; unlicensed shows the item ticked, greyed and relabelled; the
+notice appears once, is dismissible for good, and unlocking FROM the notice puts every open
+window's menu item back to normal with no restart.
+
+**Also fixed while in there:** `dev-trial.py show` printed the licence key in full, in the one
+command whose output gets pasted to ask for help. It is masked to the last four characters now.
+Found the hard way - it printed Kev's real key into a chat.
+
+**Trap for next time, cost us a dozen messages:** the Store build and a source run keep
+COMPLETELY SEPARATE AppData. `C:\Users\<user>\AppData\Roaming\JustPages\JustPages\` for a
+source run (note the doubled name - Qt's AppDataLocation already ends in the application name,
+which is why `dev-trial.py` derives it rather than guessing), and a sandboxed
+`%LOCALAPPDATA%\Packages\HackitzLabs.JustPages_32ap6wdydkwra\` for the packaged one. A licence
+activated in one is invisible to the other. When licence behaviour looks wrong, establish WHICH
+BUILD is running before anything else: `Get-CimInstance Win32_Process -Filter "Name='JustPages.exe'"`
+shows the full path.
+
+
 ### 2026-12-08 — 1.0.18.0 LIVE. Increment 3 of the takeoff work
 
 Certified in under an hour. Verified on the PUBLIC Store page, not the console: the CSV export

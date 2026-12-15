@@ -773,6 +773,82 @@ def display_unit(kind, unit):
     return (unit + "\u00b2") if kind == "area" else unit
 
 
+# ---------------------------------------------------------------------------
+# Crash recovery — the pure decisions. Nothing here touches a file or a
+# document; see docs/superpowers/specs/2026-12-08-crash-recovery-design.md.
+# ---------------------------------------------------------------------------
+RECOVERY_META_VERSION = 1
+RECOVERY_INTERVAL_S = 180.0      # the default; the reader may choose 90
+
+
+def encode_recovery_meta(meta):
+    """What a recovery copy IS, as readable JSON.
+
+    Plain text rather than base64, unlike the takeoff payload: that one lives
+    inside a customer's PDF and must survive every escaping rule a PDF string
+    has. This one is our own file in our own folder, and someone poking at
+    %APPDATA% wondering what JustPages left there deserves to be able to read
+    the answer.
+    """
+    return json.dumps(meta, sort_keys=True, indent=1)
+
+
+def decode_recovery_meta(raw):
+    """What encode_recovery_meta wrote, or None. Never raises.
+
+    None for absent, corrupt, or a version this build does not know. Declining
+    an unknown version matters more here than almost anywhere else: a recovery
+    is read at the exact moment someone is counting on it, and handing them a
+    half-understood one is worse than admitting we cannot read it.
+    """
+    if not raw:
+        return None
+    try:
+        meta = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(meta, dict) or meta.get("v") != RECOVERY_META_VERSION:
+        return None
+    return meta
+
+
+def recovery_is_due(dirty, last_write, now, interval=RECOVERY_INTERVAL_S):
+    """Whether this document should be copied for recovery now.
+
+    A clean document has nothing worth recovering - its work is already in the
+    file the reader can see.
+    """
+    if not dirty:
+        return False
+    try:
+        return (float(now) - float(last_write or 0.0)) >= float(interval)
+    except (TypeError, ValueError):
+        return False
+
+
+def describe_recovery_age(when, now):
+    """How long before the end that copy was taken, in words.
+
+    A negative difference is clamped to zero rather than reported: a machine
+    whose clock moved - a dead BIOS battery, a timezone change - must not be
+    told its work is from the future, which would make the whole dialog look
+    untrustworthy at the worst possible moment.
+    """
+    if when is None:
+        return "time unknown"
+    try:
+        gap = max(0.0, float(now) - float(when))
+    except (TypeError, ValueError):
+        return "time unknown"
+    mins = int(gap // 60)
+    if mins < 1:
+        return "less than a minute earlier"
+    if mins < 60:
+        return "%d minute%s earlier" % (mins, "" if mins == 1 else "s")
+    hours = mins // 60
+    return "%d hour%s earlier" % (hours, "" if hours == 1 else "s")
+
+
 def takeoff_csv_rows(groups):
     """The takeoff as spreadsheet rows: a header, then each group's
     measurements followed by its subtotal, then a grand total per kind and
@@ -7262,6 +7338,7 @@ class MainWindow(QMainWindow):
         self.new_window_act.setChecked(self._open_in_new_window)
         self.new_window_act.toggled.connect(self._toggle_open_in_new_window)
         filem.addAction(self.new_window_act)
+        self._sync_new_window_act()
         self.confirm_close_act = QAction("Ask before closing with documents open", self)
         self.confirm_close_act.setCheckable(True)
         self.confirm_close_act.setChecked(self._confirm_close)
@@ -7640,6 +7717,8 @@ class MainWindow(QMainWindow):
         box.exec()
         if box.clickedButton() is unlock:
             self.show_license()
+            for w in _open_windows:
+                w._sync_new_window_act()
             return license_unlocked()
         return False
 
@@ -9844,8 +9923,13 @@ class MainWindow(QMainWindow):
         # here (e.g. the freshly spawned window).
         wants_new_window = self._open_in_new_window or not self._tabs_unlocked()
         if wants_new_window and not force_here and self.tabs.count() > 0:
+            # Did the reader ask for this, or did the licence decide it? Only
+            # the second one needs explaining.
+            forced = not self._open_in_new_window
             win = self._spawn_window()
             win.open_file(path, force_here=True)
+            if forced:
+                self._maybe_tabs_locked_notice()
             return
         doc = PdfDocument()
         self._apply_measure_prefs(doc)
@@ -9998,6 +10082,64 @@ class MainWindow(QMainWindow):
             w.confirm_close_act.setChecked(self._confirm_close)
             w.confirm_close_act.blockSignals(False)
 
+    def _sync_new_window_act(self):
+        """Make the menu item tell the truth about what the app will do.
+
+        `_toggle_open_in_new_window` already refuses to turn this OFF without a
+        licence - but that guard only runs when the user clicks. The checkbox is
+        restored from settings at startup with no re-check, so a preference saved
+        while licensed survives the licence lapsing, and the menu then shows
+        UNCHECKED while `open_file` does the opposite. That is how an unchecked
+        box came to be ignored, and why it read as a bug rather than as a
+        licence limit (see HANDOFF 2026-12-15).
+
+        The stored preference is left alone. It is still what the reader asked
+        for, and it comes back the moment a licence does.
+        """
+        if not hasattr(self, "new_window_act"):
+            return
+        locked = not license_unlocked()
+        self.new_window_act.blockSignals(True)
+        self.new_window_act.setChecked(True if locked else self._open_in_new_window)
+        self.new_window_act.blockSignals(False)
+        self.new_window_act.setEnabled(not locked)
+        self.new_window_act.setText(
+            "Open each file in a new window (a licence is needed for tabs)"
+            if locked else "Open each file in a new window")
+
+    def _maybe_tabs_locked_notice(self):
+        """Say why a file just opened in its own window, once.
+
+        Only when the licence forced it, never when the reader asked for it.
+        This is the moment the limit is actually felt, which is the fair moment
+        to mention that there is something to buy - and without it the app looks
+        broken rather than limited, which is worse for everybody.
+        """
+        if self._settings.get("tabs_locked_notice_seen"):
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Information)
+        box.setWindowTitle("Opened in a new window")
+        box.setText("This document opened in its own window because tabs need "
+                    "a licence.")
+        box.setInformativeText(
+            "Reading is always free, with as many documents open at once as you "
+            "like \u2014 each in its own window.\n\n"
+            "A licence lets you keep several documents as tabs inside one "
+            "window instead.")
+        cb = QCheckBox("Don't tell me about this again")
+        box.setCheckBox(cb)
+        unlock = box.addButton("Unlock…", QMessageBox.AcceptRole)
+        box.addButton("Not now", QMessageBox.RejectRole)
+        box.exec()
+        if cb.isChecked():
+            self._settings["tabs_locked_notice_seen"] = True
+            self._save_settings()
+        if box.clickedButton() is unlock:
+            self.show_license()
+            for w in _open_windows:
+                w._sync_new_window_act()
+
     def _toggle_open_in_new_window(self, on):
         # Turning this OFF asks for tabs, which is the licensed feature. Turning
         # it ON is always allowed.
@@ -10017,9 +10159,8 @@ class MainWindow(QMainWindow):
                 continue
             w._open_in_new_window = self._open_in_new_window
             w._settings["open_in_new_window"] = self._open_in_new_window
-            w.new_window_act.blockSignals(True)
-            w.new_window_act.setChecked(self._open_in_new_window)
-            w.new_window_act.blockSignals(False)
+            w._sync_new_window_act()
+        self._sync_new_window_act()
         self.statusBar().showMessage(
             "New files will now open in their own window."
             if on else "New files will now open as tabs in this window.", 4000)

@@ -432,6 +432,54 @@ check("a length row is untouched",
 check("display unit squares an area", main.display_unit("area", "m"), "m\u00b2")
 check("display unit leaves a length alone", main.display_unit("length", "m"), "m")
 
+# ---- crash recovery: the pure decisions ----
+# Everything here is arithmetic and JSON. The timer, the worker thread, the
+# dialog and real PDFs are verified by hand - these are the parts that can be
+# got wrong silently.
+_rmeta = {"v": 1, "id": "a1b2c3d4", "path": r"D:\Jobs\plan.pdf",
+          "title": "plan.pdf", "when": 1765200000.0, "pages": 12, "measures": 7}
+
+check("recovery meta round trip",
+      main.decode_recovery_meta(main.encode_recovery_meta(_rmeta)), _rmeta)
+check("recovery meta corrupt", main.decode_recovery_meta("{not json"), None)
+check("recovery meta absent", main.decode_recovery_meta(None), None)
+check("recovery meta empty", main.decode_recovery_meta(""), None)
+# Declined, never guessed. A newer JustPages may write a shape this build
+# cannot read, and offering it anyway would hand the user a broken recovery
+# at the exact moment they are counting on it.
+check("recovery meta from a future version is declined",
+      main.decode_recovery_meta('{"v": 99, "id": "x"}'), None)
+check("a never-saved document has no path",
+      main.decode_recovery_meta(main.encode_recovery_meta(
+          dict(_rmeta, path=None)))["path"], None)
+# The file is ours alone, so it is plain readable JSON rather than base64.
+# Someone poking at %APPDATA% should be able to see what it is.
+check("recovery meta is readable text, not base64",
+      '"title"' in main.encode_recovery_meta(_rmeta), True)
+
+check("a clean document is never due", main.recovery_is_due(False, 0.0, 1e9), False)
+check("a dirty document never written is due", main.recovery_is_due(True, 0.0, 1e9), True)
+check("a dirty document written 179s ago is not due yet",
+      main.recovery_is_due(True, 1000.0, 1179.0), False)
+check("a dirty document written 181s ago is due",
+      main.recovery_is_due(True, 1000.0, 1181.0), True)
+check("the interval can be shortened to 90s",
+      main.recovery_is_due(True, 1000.0, 1091.0, 90.0), True)
+check("90s interval does not fire at 89s",
+      main.recovery_is_due(True, 1000.0, 1089.0, 90.0), False)
+
+check("age, under a minute",
+      main.describe_recovery_age(1000.0, 1030.0), "less than a minute earlier")
+check("age, one minute", main.describe_recovery_age(1000.0, 1090.0), "1 minute earlier")
+check("age, minutes",
+      main.describe_recovery_age(1000.0, 1000.0 + 26 * 60), "26 minutes earlier")
+check("age, one hour", main.describe_recovery_age(1000.0, 1000.0 + 65 * 60), "1 hour earlier")
+check("age, hours", main.describe_recovery_age(1000.0, 1000.0 + 150 * 60), "2 hours earlier")
+# A machine whose clock moved must not be told its work is from the future.
+check("a clock that went backwards does not produce a negative age",
+      main.describe_recovery_age(2000.0, 1000.0), "less than a minute earlier")
+check("age of an unknown time", main.describe_recovery_age(None, 1000.0), "time unknown")
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))
