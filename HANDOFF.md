@@ -205,6 +205,36 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-15 — 1.0.19.0 SUBMITTED. The checkbox that lied
+
+A one-fix release, shipped on its own the same day it was found, because the confusion was
+live for every unlicensed customer in 1.0.18.0.
+
+**What shipped:** the File-menu item "Open each file in a new window" now tells the truth. When
+tabs are locked it shows ticked, disabled and relabelled, because the app is forcing it on. And
+the first time a document opens in its own window BECAUSE of the licence - never because the
+reader asked - a dismissible notice says so, with an Unlock button.
+
+Also masks the licence key in `dev-trial.py show`, and lands the inert pure helpers for crash
+recovery (metadata codec, due-for-write, age wording) with 20 tests. Nothing calls them and
+nothing writes a file; recovery itself still ships alone.
+
+**Verified, meaning someone watched it happen:** 160 logic cases green, then by hand in BOTH
+licence states - `python dev-trial.py expire` reaches "trial over" - including unlocking FROM
+the notice and watching every open window's menu item return to normal with no restart. Then
+the same checks again against the BUILT exe, not the source.
+
+**Unverified:** that 1.0.19.0 passes certification.
+
+**Listing:** What's new replaced (2 lines), product features untouched at 20 (a fix release adds
+none), certification notes rewritten so a tester exercises the menu item in both licence states,
+commerce declaration confirmed still ticked. All read back after a reload.
+
+**Open:** confirm 1.0.19.0 goes live and read the listing off the PUBLIC page. The website is now
+two releases behind - it has the Takeoff panel card from 1.0.17.0 but nothing about the CSV
+export. Then crash recovery: spec and plan both approved, Task 1 done, Task 2 next.
+
+
 ### 2026-12-15 — "Open each file in a new window is unchecked and ignored" was the licence gate, invisible
 
 Kev reported a bug: the File-menu preference was OFF, yet every PDF opened in its own window.
