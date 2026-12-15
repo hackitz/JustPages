@@ -48,7 +48,7 @@ import fitz  # PyMuPDF
 from PySide6.QtCore import (
     Qt, QRectF, QPointF, QLineF, Signal, QStandardPaths, QObject, QThread,
     QSettings, QUrl, QTimer, QPoint, QBuffer, QByteArray, QIODevice, QEvent,
-    QDate, QLocale, QRect
+    QDate, QLocale, QRect, QRunnable, QThreadPool
 )
 from PySide6.QtGui import (
     QAction, QActionGroup, QPixmap, QImage, QPainter, QColor, QKeySequence, QIcon,
@@ -793,6 +793,14 @@ def display_unit(kind, unit):
 # ---------------------------------------------------------------------------
 RECOVERY_META_VERSION = 1
 RECOVERY_INTERVAL_S = 180.0      # the default; the reader may choose 90
+RECOVERY_TICK_MS = 30000         # how often we ASK; cheap, and usually does nothing
+
+# Ids dropped while a write may still be in flight. drop_recovery() deletes two
+# files BY NAME; if the worker has not written them yet it deletes nothing and
+# returns happily, and the worker then lands them - leaving a recovery copy for
+# a document that is already closed and clean, which the next launch would
+# offer back. The writer checks this set before and after it lands anything.
+_recovery_abandoned = set()
 
 
 def encode_recovery_meta(meta):
@@ -1463,6 +1471,73 @@ class PasswordRequired(Exception):
 # ---------------------------------------------------------------------------
 # Document model
 # ---------------------------------------------------------------------------
+class RecoveryWriter(QRunnable):
+    """Write one recovery copy to disk, off the UI thread.
+
+    The document was already turned into bytes on the thread that owns it -
+    PyMuPDF is not thread-safe, so only the bytes come here. What is left is
+    the slow part: pushing tens of megabytes at a disk, which is exactly what
+    should not happen while someone is drawing.
+
+    Both files are written to `.tmp` and moved into place with os.replace,
+    which is atomic on Windows. **The PDF is moved first.** A crash between the
+    two moves then leaves a document without its description - recoverable,
+    just unlabelled - rather than a description pointing at a file that is not
+    there. Nothing half-written is ever offered back to the reader.
+
+    Every failure is swallowed. A full disk, a folder gone read-only, a
+    scanner holding a handle: none of that may take down an app the reader is
+    working in, and the next tick simply tries again.
+    """
+
+    def __init__(self, rid, pdf_bytes, meta_text, done):
+        super().__init__()
+        self.rid = rid
+        self.pdf_bytes = pdf_bytes
+        self.meta_text = meta_text
+        # A plain set.discard, not a Qt signal: it touches no Qt object and is
+        # atomic under the GIL, which is fewer moving parts than a signal in
+        # code whose whole job is writing files safely.
+        self.done = done
+
+    def run(self):
+        pdf_path, json_path = recovery_paths(self.rid)
+        tmp_pdf, tmp_json = pdf_path + ".tmp", json_path + ".tmp"
+        try:
+            with open(tmp_pdf, "wb") as f:
+                f.write(self.pdf_bytes)
+                f.flush()
+                os.fsync(f.fileno())
+            with open(tmp_json, "w", encoding="utf-8") as f:
+                f.write(self.meta_text)
+                f.flush()
+                os.fsync(f.fileno())
+            if self.rid in _recovery_abandoned:
+                raise RuntimeError("dropped while this copy was being written")
+            os.replace(tmp_pdf, pdf_path)        # the document first,
+            os.replace(tmp_json, json_path)      # then what it is
+            if self.rid in _recovery_abandoned:
+                # dropped while we were landing it - take it straight back out,
+                # or the next launch offers a document that is already saved
+                for landed in (pdf_path, json_path):
+                    try:
+                        os.remove(landed)
+                    except Exception:
+                        pass
+        except Exception:
+            for leftover in (tmp_pdf, tmp_json):
+                try:
+                    os.remove(leftover)
+                except Exception:
+                    pass
+        finally:
+            _recovery_abandoned.discard(self.rid)
+            try:
+                self.done(self.rid)
+            except Exception:
+                pass
+
+
 class PdfDocument:
     """Thin wrapper around fitz.Document tracking path and dirty state."""
 
@@ -3675,6 +3750,12 @@ class PdfDocument:
         self.recovery_written = 0.0
         if not rid:
             return
+        # Say so BEFORE deleting, so a write already running cannot land behind
+        # us. Ids are random and never reused, so a stale entry is harmless;
+        # the set is trimmed only to stop a very long session growing it.
+        if len(_recovery_abandoned) > 64:
+            _recovery_abandoned.clear()
+        _recovery_abandoned.add(rid)
         for path in recovery_paths(rid):
             try:
                 os.remove(path)
@@ -4127,6 +4208,12 @@ class PdfDocument:
                         "Your changes are saved in %s." % (self.path, tmp)) from e
                 self._reopen(self.path)
         self.dirty = False
+        # The work is in the reader's own file now, so the recovery copy has
+        # nothing left to protect. Reached only on SUCCESS: every failure above
+        # raises, the document stays dirty, and its copy stays exactly where it
+        # is - which is the whole point, because at that moment it may be the
+        # only place those changes exist.
+        self.drop_recovery()
 
 
 # ---------------------------------------------------------------------------
@@ -7211,6 +7298,7 @@ class MainWindow(QMainWindow):
         self._build_thumbnails()
         self._build_forms_panel()
         self._build_takeoff_panel()
+        self._build_recovery()
         self._build_properties_panel()
         self._build_reading_panel()
         self._build_toolbar()
@@ -9102,6 +9190,71 @@ class MainWindow(QMainWindow):
             self._update_undo_action()
             self.statusBar().showMessage("Pages reordered", 2000)
 
+    # ---- crash recovery ----
+    def _build_recovery(self):
+        self._recovery_busy = set()
+        self._recovery_timer = QTimer(self)
+        self._recovery_timer.setInterval(RECOVERY_TICK_MS)
+        self._recovery_timer.timeout.connect(self._recovery_tick)
+        self._recovery_timer.start()
+
+    def _recovery_interval(self):
+        """How long between copies. The reader may have chosen 90 instead."""
+        try:
+            return float(self._settings.get("recovery_interval_s",
+                                            RECOVERY_INTERVAL_S))
+        except (TypeError, ValueError):
+            return RECOVERY_INTERVAL_S
+
+    def _mid_gesture(self):
+        """True while the reader is in the middle of something.
+
+        `mouseButtons()` is the broad one and catches every drag there is,
+        including ones added later that nobody remembered to list here. The
+        rest cover gestures that persist with the button UP: a measurement
+        waiting to be accepted, an area polygon part-placed, a rubber band.
+        """
+        if QApplication.activeModalWidget() is not None:
+            return True
+        if QApplication.mouseButtons() != Qt.NoButton:
+            return True
+        v = self.current_view()
+        if v is None:
+            return False
+        return bool(getattr(v, "_pending", None) or getattr(v, "_pending_drag", None)
+                    or getattr(v, "_area_pts", None) or getattr(v, "_rubber", None))
+
+    def _recovery_tick(self):
+        """Copy any document that is due. Usually does nothing at all."""
+        if not self._settings.get("recovery_enabled", True):
+            return
+        if self._mid_gesture():
+            return          # try again in 30 seconds; never interrupt a drag
+        now = time.time()
+        interval = self._recovery_interval()
+        for i in range(self.tabs.count()):
+            doc = getattr(self.tabs.widget(i), "doc", None)
+            if doc is None or not doc.recoverable():
+                continue
+            if not recovery_is_due(doc.dirty, doc.recovery_written, now, interval):
+                continue
+            if doc.recovery_id and doc.recovery_id in self._recovery_busy:
+                continue        # a write for this document is still running
+            try:
+                snap = doc.recovery_snapshot()
+            except Exception:
+                continue        # a document we cannot serialise is not a crash
+            if snap is None:
+                continue
+            # Stamped when the SNAPSHOT is taken, not when the write lands: a
+            # slow disk must not turn into a tick-by-tick retry loop.
+            doc.recovery_written = now
+            self._recovery_busy.add(doc.recovery_id)
+            QThreadPool.globalInstance().start(
+                RecoveryWriter(doc.recovery_id, snap[0],
+                               encode_recovery_meta(snap[1]),
+                               self._recovery_busy.discard))
+
     # ---- takeoff panel ----
     def _build_takeoff_panel(self):
         self.takeoff_dock = QDockWidget("Takeoff", self)
@@ -10094,6 +10247,13 @@ class MainWindow(QMainWindow):
                 return
         if view:
             self._remember_doc(view)
+            # Closing deliberately - saved, or discarded on purpose - means
+            # this document no longer needs recovering. Only THIS document:
+            # another window may still be holding unsaved work of its own.
+            try:
+                view.doc.drop_recovery()
+            except Exception:
+                pass
         self.tabs.removeTab(index)
         if view:
             view.deleteLater()
@@ -10767,6 +10927,14 @@ class MainWindow(QMainWindow):
         # remember last page / zoom for every open document
         for i in range(self.tabs.count()):
             self._remember_doc(self.tabs.widget(i))
+        # Each document clears up after itself. NOTHING sweeps the folder: with
+        # two windows open, closing one must leave the other's recovery copies
+        # untouched, and a sweep from here would have destroyed them.
+        for i in range(self.tabs.count()):
+            try:
+                self.tabs.widget(i).doc.drop_recovery()
+            except Exception:
+                pass
         try:
             _open_windows.remove(self)
         except ValueError:

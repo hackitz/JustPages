@@ -126,19 +126,19 @@ Hand Kev a one-liner that opens a normal PDF, calls `recovery_snapshot()`, write
 - Consumes: Task 2's `recovery_snapshot`, `recovery_paths`.
 - Produces: `MainWindow._recovery_tick()`; `RecoveryWriter(rid, pdf_bytes, meta_text)` run on `QThreadPool.globalInstance()`.
 
-- [ ] **Step 1: The writer**
+- [x] **Step 1: The writer**
 
 `RecoveryWriter.run()` writes `<pdf>.tmp` and `<json>.tmp`, flushes, then `os.replace`s the **PDF first, then the JSON**. A crash between the two leaves a document without its description rather than a description pointing at nothing — Review Focus 2. It swallows every exception and reports failure through a signal; a full disk must not take the app down (Review Focus 5).
 
-- [ ] **Step 2: The tick**
+- [x] **Step 2: The tick**
 
 A `QTimer` on each `MainWindow`, 30 s, started in `__init__`. On each tick, for every tab's document: skip unless `recovery_is_due(doc.dirty, doc.recovery_written, time.time())`, skip unless `doc.recoverable()`, skip if that document already has a write in flight, and skip if the user is mid-gesture. Set `doc.recovery_written = time.time()` when the snapshot is taken, not when the write lands — a slow disk must not cause a tight retry loop.
 
-- [ ] **Step 3: The idle gate**
+- [x] **Step 3: The idle gate**
 
 Busy means: a mouse button is down on the `PageView`, a pending measurement is on screen (`_pending`), an area polygon is in progress (`_area_pts`), or a modal dialog is open (`QApplication.activeModalWidget()`). A skipped document is simply retried on the next tick.
 
-- [ ] **Step 4: Verify by hand**
+- [x] **Step 4: Verify by hand**
 
 `python main.py`: measure something, wait, and confirm two files appear in `%APPDATA%\JustPages\recovery\`. Then hold the mouse down through a tick and confirm nothing is written until released. Then make the folder read-only and confirm the app keeps working with no crash and no error spam.
 
@@ -150,19 +150,19 @@ Busy means: a mouse button is down on the `PageView`, a pending measurement is o
 
 **Files:** Modify `main.py` (`MainWindow._save`/`save_file` success path, `MainWindow.close_tab`, `MainWindow.closeEvent`)
 
-- [ ] **Step 1: Delete on clean**
+- [x] **Step 1: Delete on clean**
 
 Call `doc.drop_recovery()` wherever a save has **succeeded and cleared `dirty`**. Not where a save was attempted: a failed save leaves the document dirty and its recovery is the only copy of that work.
 
-- [ ] **Step 2: Delete on deliberate close**
+- [x] **Step 2: Delete on deliberate close**
 
 `close_tab` and the per-document branch of `closeEvent` call `doc.drop_recovery()` for the document being closed, and only that one. **Nothing anywhere empties the folder.** With two windows open, closing one must leave the other's recovery untouched (Review Focus 3).
 
-- [ ] **Step 3: Verify by hand**
+- [x] **Step 3: Verify by hand**
 
 Open two windows, each with a dirty document. Wait for both to be written. Close one window; confirm the other's two files are still there. Then save the surviving document and confirm its files disappear.
 
-- [ ] **Step 4: Commit** — `git commit -m "feat(recovery): a document deletes its own copy; nothing sweeps the folder"`
+- [x] **Step 4: Commit** — `git commit -m "feat(recovery): a document deletes its own copy; nothing sweeps the folder"`
 
 ---
 
