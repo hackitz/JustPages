@@ -38,6 +38,7 @@ import time
 import hmac
 import hashlib
 import base64
+import uuid
 import zlib
 import ctypes
 import urllib.request
@@ -292,6 +293,19 @@ def _appdata_dir():
     d = os.path.join(base or os.path.expanduser("~"), "JustPages")
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def _recovery_dir():
+    """Where recovery copies live. Never near the reader's own file."""
+    d = os.path.join(_appdata_dir(), "recovery")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def recovery_paths(rid):
+    """(pdf, json) for one recovery id."""
+    base = os.path.join(_recovery_dir(), rid)
+    return base + ".pdf", base + ".json"
 
 
 def _signature_path():
@@ -1457,6 +1471,10 @@ class PdfDocument:
     def __init__(self):
         self.doc = None
         self.path = None
+        self.encrypted = False      # was a password needed to open it?
+        self.recovery_id = None     # set the first time a copy is written
+        self.recovery_written = 0.0
+        self.recovery_off = False   # set when the reader turns recovery off
         self.original_path = None   # the file this was opened from (for safety)
         self.source_path = None    # original file when opened from a non-PDF
         self.converted = False
@@ -1480,6 +1498,9 @@ class PdfDocument:
         if ext == ".pdf":
             self.doc = fitz.open(path)
             if self.doc.needs_pass:
+                # Record it HERE: after authenticate() succeeds, needs_pass
+                # reads False and the fact is gone. Recovery depends on it.
+                self.encrypted = True
                 if not password or not self.doc.authenticate(password):
                     raise PasswordRequired()
             self._password = password   # to re-open after a full save
@@ -3609,6 +3630,56 @@ class PdfDocument:
 
     def _fmt_area(self, pts2):
         return format_area(pts2, self.scale, self.unit)
+
+    def recoverable(self):
+        """Whether a recovery copy of this document may be written at all.
+
+        The single gate. A PASSWORD-PROTECTED document is never copied: PyMuPDF
+        writes the copy WITHOUT encryption, so the file would sit in AppData
+        readable by anyone - demonstrated 2026-12-08, not assumed. Undoing a
+        protection the sender deliberately applied is worse than the crash this
+        feature exists to survive.
+        """
+        return bool(self.doc) and not self.encrypted and not self.recovery_off
+
+    def recovery_snapshot(self, measures=None):
+        """(bytes, meta) for a recovery copy, or None if this must not be copied.
+
+        `measures` is passed in only when the caller ALREADY has the count. This
+        must never call takeoff_rows() to find out: that walks every annotation
+        on every page, and a recovery write must not do work on behalf of a
+        dialog that may never be shown.
+        """
+        if not self.recoverable():
+            return None
+        if not self.recovery_id:
+            self.recovery_id = uuid.uuid4().hex[:12]
+        name = self.path or self.source_path
+        meta = {"v": RECOVERY_META_VERSION,
+                "id": self.recovery_id,
+                "path": self.path,                 # None = never saved anywhere
+                "title": os.path.basename(name) if name else "Untitled",
+                "when": time.time(),
+                "pages": self.page_count,
+                "measures": measures}
+        return self.doc.tobytes(), meta
+
+    def drop_recovery(self):
+        """Delete THIS document's recovery files. Never raises.
+
+        Deletes only the two names derived from its own id - it does not look
+        at the folder. Another document, in another window, may still be dirty
+        and relying on its own copy being there.
+        """
+        rid, self.recovery_id = self.recovery_id, None
+        self.recovery_written = 0.0
+        if not rid:
+            return
+        for path in recovery_paths(rid):
+            try:
+                os.remove(path)
+            except Exception:
+                pass
 
     def _measure_raw(self, annot):
         """What the private marker key holds on this annotation, or None."""

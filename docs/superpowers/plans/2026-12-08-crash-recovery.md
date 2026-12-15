@@ -42,7 +42,7 @@ Input classes the spec implies that would otherwise reach a user untested. Each 
 - Produces: `RECOVERY_META_VERSION = 1`; `RECOVERY_INTERVAL_S = 180`; `encode_recovery_meta(meta: dict) -> str` (plain JSON text, not base64 — this file is ours alone and being readable is a feature); `decode_recovery_meta(raw: str | None) -> dict | None` (None for absent, corrupt, or an unknown version); `recovery_is_due(dirty: bool, last_write: float, now: float, interval: float = RECOVERY_INTERVAL_S) -> bool`; `describe_recovery_age(when: float, now: float) -> str`.
 - Consumes: nothing.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 _rmeta = {"v": 1, "id": "a1b2c3d4", "path": r"D:\Jobs\plan.pdf",
@@ -72,17 +72,17 @@ check("a clock that went backwards does not produce a negative age",
       main.describe_recovery_age(2000.0, 1000.0), "less than a minute earlier")
 ```
 
-- [ ] **Step 2: Run the tests and watch them fail**
+- [x] **Step 2: Run the tests and watch them fail**
 
 Hand Kev `python test_logic.py`. Expected: `AttributeError: module 'main' has no attribute 'encode_recovery_meta'`.
 
-- [ ] **Step 3: Implement the five**
+- [x] **Step 3: Implement the five**
 
 `decode_recovery_meta` never raises — same contract as `decode_takeoff_meta`, and for the same reason: an unreadable recovery must cost the reader that one recovery, never the launch. `describe_recovery_age` clamps a negative difference to zero, because a user whose clock moved must not be told their work is from the future.
 
-- [ ] **Step 4: Run the tests and watch them pass.**
+- [x] **Step 4: Run the tests and watch them pass.**
 
-- [ ] **Step 5: Commit** — `git commit -m "feat(recovery): the pure decisions - metadata, due-for-write, age"`
+- [x] **Step 5: Commit** — `git commit -m "feat(recovery): the pure decisions - metadata, due-for-write, age"`
 
 ---
 
@@ -94,23 +94,23 @@ Hand Kev `python test_logic.py`. Expected: `AttributeError: module 'main' has no
 - Consumes: Task 1's codec and constants.
 - Produces: `_recovery_dir() -> str` (creates it); `recovery_paths(rid: str) -> tuple[str, str]` returning (pdf path, json path); `PdfDocument.encrypted: bool`; `PdfDocument.recovery_id: str | None`; `PdfDocument.recovery_written: float`; `PdfDocument.recoverable() -> bool`; `PdfDocument.recovery_snapshot() -> tuple[bytes, dict] | None`; `PdfDocument.drop_recovery() -> None`.
 
-- [ ] **Step 1: Record whether the document was ever encrypted**
+- [x] **Step 1: Record whether the document was ever encrypted**
 
 In `PdfDocument.__init__`, `self.encrypted = False`. In `PdfDocument.open`, set `self.encrypted = True` **inside the existing `if self.doc.needs_pass:` branch, before `authenticate`** — after authentication `needs_pass` reads False, so this is the only moment the fact is available.
 
-- [ ] **Step 2: Implement `recoverable()`**
+- [x] **Step 2: Implement `recoverable()`**
 
 False when `self.doc` is None, when `self.encrypted`, or when recovery is switched off for this document. This is the single gate every caller uses; **Review Focus 1** depends on there being exactly one.
 
-- [ ] **Step 3: Implement `recovery_snapshot()`**
+- [x] **Step 3: Implement `recovery_snapshot()`**
 
 Returns None when `not self.recoverable()`. Otherwise assigns `self.recovery_id` if unset (`uuid.uuid4().hex[:12]`) and returns `(self.doc.tobytes(), meta)` where meta carries the Task 1 shape: version, id, `self.path` (None for a converted document), the file's display name, `time.time()`, page count, and `measures` — taken ONLY from a count already to hand, else None. It must not call `takeoff_rows()`: that walks every annotation on every page, and a recovery write must never do work on behalf of a dialog that may never be shown.
 
-- [ ] **Step 4: Implement `drop_recovery()`**
+- [x] **Step 4: Implement `drop_recovery()`**
 
 Deletes this document's two files if present and clears `recovery_id`. Never raises. Deletes only files whose names come from its own `recovery_id` — **it must not enumerate the folder** (Review Focus 3).
 
-- [ ] **Step 5: Verify by hand**
+- [x] **Step 5: Verify by hand**
 
 Hand Kev a one-liner that opens a normal PDF, calls `recovery_snapshot()`, writes the bytes, and reopens them; then the same against a password-protected PDF, where `recoverable()` must be False and `recovery_snapshot()` must return None. Expected: the normal copy reopens with its measurements intact; the protected one produces no bytes at all.
 
