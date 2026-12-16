@@ -802,6 +802,13 @@ RECOVERY_TICK_MS = 30000         # how often we ASK; cheap, and usually does not
 # offer back. The writer checks this set before and after it lands anything.
 _recovery_abandoned = set()
 
+# Mirrors the `recovery_enabled` setting. A module global rather than a
+# per-window flag because `recoverable()` lives on the document, which has no
+# window to ask - and because every window must agree the moment it changes.
+_recovery_enabled = True
+_recovery_notice_shown = False
+_protected_notice_shown = False
+
 
 def encode_recovery_meta(meta):
     """What a recovery copy IS, as readable JSON.
@@ -3916,7 +3923,8 @@ class PdfDocument:
         protection the sender deliberately applied is worse than the crash this
         feature exists to survive.
         """
-        return bool(self.doc) and not self.encrypted and not self.recovery_off
+        return (bool(self.doc) and _recovery_enabled
+                and not self.encrypted and not self.recovery_off)
 
     def recovery_snapshot(self, measures=None):
         """(bytes, meta) for a recovery copy, or None if this must not be copied.
@@ -7709,6 +7717,11 @@ class MainWindow(QMainWindow):
         self.confirm_close_act.setChecked(self._confirm_close)
         self.confirm_close_act.toggled.connect(self._toggle_confirm_close)
         filem.addAction(self.confirm_close_act)
+        self.recovery_act = QAction("Keep a recovery copy while editing", self)
+        self.recovery_act.setCheckable(True)
+        self.recovery_act.setChecked(_recovery_enabled)
+        self.recovery_act.toggled.connect(self._toggle_recovery_enabled)
+        filem.addAction(self.recovery_act)
         mapsm = filem.addMenu("Maps site for addresses")
         self.maps_group = QActionGroup(self)
         self.maps_group.setExclusive(True)
@@ -8836,6 +8849,37 @@ class MainWindow(QMainWindow):
             "Protect original is ON — edits save to a copy."
             if on else "Protect original is off — Save overwrites the file.", 4000)
 
+    def _toggle_recovery_enabled(self, on):
+        """Turn crash recovery on or off for every window.
+
+        Turning it OFF clears what is already on disk. Leaving copies behind
+        after the reader has said they do not want them would be the opposite
+        of what they asked for, and the next launch would offer them back.
+        """
+        global _recovery_enabled
+        _recovery_enabled = bool(on)
+        if not _recovery_enabled:
+            for w in _open_windows:
+                for i in range(w.tabs.count()):
+                    try:
+                        w.tabs.widget(i).doc.drop_recovery()
+                    except Exception:
+                        pass
+        for w in _open_windows:
+            w._settings["recovery_enabled"] = _recovery_enabled
+            act = getattr(w, "recovery_act", None)
+            if act is None or w is self:
+                continue
+            act.blockSignals(True)
+            act.setChecked(_recovery_enabled)
+            act.blockSignals(False)
+        self._save_settings()
+        self.statusBar().showMessage(
+            "Crash recovery is on — unsaved work is copied while you edit."
+            if on else
+            "Crash recovery is off — copies already made have been removed.",
+            5000)
+
     def _ask_save_path(self, title, suffix):
         doc = self.current_doc()
         base = (doc.path or doc.source_path) if doc else None
@@ -9169,6 +9213,89 @@ class MainWindow(QMainWindow):
             self._settings["legacy_measure_notice_seen"] = True
             self._save_settings()
 
+    def _maybe_recovery_notice(self, view):
+        """On the first change to a document, say what recovery is doing to it.
+
+        Routed from here rather than from opening: a reader who only reads is
+        never interrupted, because nothing is being copied for them. A
+        password-protected document gets the opposite message - that recovery
+        is NOT running - because silence there would be read as cover.
+        """
+        global _recovery_notice_shown, _protected_notice_shown
+        doc = getattr(view, "doc", None)
+        if doc is None or not doc.dirty:
+            return
+        if doc.encrypted:
+            if _protected_notice_shown or self._settings.get(
+                    "recovery_protected_notice_seen"):
+                return
+            _protected_notice_shown = True
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Information)
+            box.setWindowTitle("No recovery copy for this document")
+            box.setText("This document is password-protected, so JustPages is "
+                        "not keeping a recovery copy of it.")
+            box.setInformativeText(
+                "The copy could not be protected the way the original is: it "
+                "would sit unprotected on this computer, readable by anyone "
+                "who uses it. Undoing the protection whoever sent it applied "
+                "would be worse than the crash this guards against.\n\n"
+                "Save often while you work on this one.")
+            cb = QCheckBox("Don't tell me about this again")
+            box.setCheckBox(cb)
+            box.exec()
+            if cb.isChecked():
+                self._settings["recovery_protected_notice_seen"] = True
+                self._save_settings()
+            return
+        if (not _recovery_enabled or _recovery_notice_shown
+                or self._settings.get("recovery_notice_seen")):
+            return
+        _recovery_notice_shown = True
+        self._recovery_notice()
+
+    def _recovery_notice(self):
+        """What recovery does, and how often - asked together, deliberately.
+
+        This is the one moment the reader is being told the feature exists,
+        which makes it the one moment "how much could I lose?" is a live
+        question for them. Buried in a menu it would never be answered.
+        """
+        dlg = QDialog(self)
+        dlg.setWindowTitle("If JustPages ever closes unexpectedly")
+        lay = QVBoxLayout(dlg)
+        msg = QLabel(
+            "While a document has unsaved changes, JustPages keeps a copy of "
+            "it on this computer, so the work can be offered back if the app "
+            "ever closes unexpectedly.\n\n"
+            "Your own file is never touched, and the copy is removed as soon "
+            "as you save or close the document.")
+        msg.setWordWrap(True)
+        lay.addWidget(msg)
+        lay.addWidget(QLabel("How often should that copy be made?"))
+        # A dropdown, not radio buttons: the chosen one is spelled out in
+        # words instead of shown as a dot, which is unreadable in a dark theme.
+        how_often = QComboBox()
+        how_often.addItem("Every 3 minutes (recommended)", 180.0)
+        how_often.addItem("Every 90 seconds", 90.0)
+        how_often.setCurrentIndex(1 if self._recovery_interval() <= 90 else 0)
+        lay.addWidget(how_often)
+        again = QCheckBox("Don't show this again")
+        lay.addWidget(again)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok)
+        bb.accepted.connect(dlg.accept)
+        lay.addWidget(bb)
+        dlg.resize(460, dlg.sizeHint().height())
+        dlg.exec()
+        # The interval is kept whatever they do with the dialog: it is an
+        # answer they gave, not something to confirm.
+        chosen = how_often.currentData()
+        for w in _open_windows:
+            w._settings["recovery_interval_s"] = chosen
+            if again.isChecked():
+                w._settings["recovery_notice_seen"] = True
+        self._save_settings()
+
     def _maybe_original_notice(self, view):
         if (self._protect_original
                 and not self._settings.get("original_notice_seen")
@@ -9398,6 +9525,8 @@ class MainWindow(QMainWindow):
 
     # ---- crash recovery ----
     def _build_recovery(self):
+        global _recovery_enabled
+        _recovery_enabled = bool(self._settings.get("recovery_enabled", True))
         self._recovery_busy = set()
         self._recovery_timer = QTimer(self)
         self._recovery_timer.setInterval(RECOVERY_TICK_MS)
@@ -9432,7 +9561,7 @@ class MainWindow(QMainWindow):
 
     def _recovery_tick(self):
         """Copy any document that is due. Usually does nothing at all."""
-        if not self._settings.get("recovery_enabled", True):
+        if not _recovery_enabled:
             return
         if self._mid_gesture():
             return          # try again in 30 seconds; never interrupt a drag
@@ -10602,6 +10731,7 @@ class MainWindow(QMainWindow):
     def _on_doc_changed(self, view):
         self._update_undo_action()
         self._maybe_original_notice(view)
+        self._maybe_recovery_notice(view)
         # a measurement added, moved or undone changes the totals
         self._load_takeoff()
 

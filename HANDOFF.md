@@ -205,6 +205,27 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-16 — Crash recovery, Task 6: the notices and the off switch
+
+Both notices fire on the first CHANGE to a document, never on opening, so a reader who only reads
+is never interrupted. The first says what recovery does and carries the choice of how often the
+copy is made — 3 minutes or 90 seconds — because that is the one moment "how much could I lose?"
+is a live question. The second, separate and separately dismissible, says why recovery is NOT
+running for a password-protected document.
+
+`File > Keep a recovery copy while editing` turns it off, and turning it off deletes what is
+already on disk across every window.
+
+Two things only came out of a real run, not from reading the code. Radio buttons were unreadable
+in a dark theme — "a circle that just moves to the opposite of what I click" — and the ½ did not
+render; the choice is a dropdown now, which is worth copying for any future choice dialog here.
+And because `_on_doc_changed` fires on every edit, a notice left undismissed would have come back
+after every change, so both notices carry a once-per-run guard on top of the saved setting.
+
+**Still outstanding before recovery ships:** the two Task 3 checks that have never been run —
+that a held drag defers the write, and that a read-only recovery folder leaves the app working
+(Review Focus 5) — then Task 7, the release.
+
 ### 2026-12-15 — Crash recovery, Task 5: the chooser
 
 The dialog that offers back what an earlier session left. Heading: "JustPages found unsaved work

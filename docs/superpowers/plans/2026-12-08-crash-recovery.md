@@ -229,21 +229,21 @@ Kill JustPages with Task Manager while two documents are dirty (one of them a co
 
 **Files:** Modify `main.py` (`MainWindow` settings load, Tools or File menu, `_maybe_password_notice`)
 
-- [ ] **Step 1: The notice that recovery is running**
+- [x] **Step 1: The notice that recovery is running**
 
 The first time ANY document becomes dirty on a fresh install, show a dismissible message saying what crash recovery does: while there are unsaved changes, JustPages keeps a copy of this drawing so it can be offered back if the app ever closes unexpectedly; the original file is never touched. It carries **"Don't show this again"** (`recovery_notice_seen` in settings, following `_maybe_legacy_notice`'s pattern) and a choice of how often the copy is made: **every 3 minutes** (default) or **every 1.5 minutes**, stored as `recovery_interval_s` (180 or 90) and read by the tick in place of the constant.
 
 Why the choice lives here rather than buried in a menu: this is the one moment the user is being told the feature exists, so it is the one moment "how much could I lose?" is a live question for them.
 
-- [ ] **Step 1b: The notice that it is NOT running**
+- [x] **Step 1b: The notice that it is NOT running**
 
 Separately, the first time a document with `encrypted = True` becomes dirty: crash recovery is off for this document because the recovery copy could not be protected, so save often. Its own "Don't show this again" (`recovery_protected_notice_seen`). On the first change, never on open, so a reader is not interrupted.
 
-- [ ] **Step 2: The off switch**
+- [x] **Step 2: The off switch**
 
 A checkable menu item, default on, persisted as `recovery_enabled`. When off, `recoverable()` is False for every document and `drop_recovery()` is called for all open documents, so turning it off does not leave copies lying about.
 
-- [ ] **Step 3: Verify by hand** — on a fresh profile, change any document and confirm the "what this does" notice appears once with both interval choices; pick 1.5 minutes and confirm copies then appear at that rate. Then open a password-protected PDF, change something, see the notice once; tick the box, change again, no notice. Toggle recovery off with a dirty document and confirm its files vanish.
+- [x] **Step 3: Verify by hand** — on a fresh profile, change any document and confirm the "what this does" notice appears once with both interval choices; pick 1.5 minutes and confirm copies then appear at that rate. Then open a password-protected PDF, change something, see the notice once; tick the box, change again, no notice. Toggle recovery off with a dirty document and confirm its files vanish.
 
 - [ ] **Step 4: Commit** — `git commit -m "feat(recovery): say why protected documents are not covered, and allow turning it off"`
 

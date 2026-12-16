@@ -184,3 +184,46 @@ removed only the ticked entry. Replace the original wrote back and cleared the p
 Testing note: `recovery_interval_s` in settings.json is read by `_recovery_interval()` already
 (Task 6 only adds the UI), so setting it to 5 makes every 30 s tick write and turns a 3.5 minute
 wait into a 40 second one. A backup is at settings.json.bak.
+
+## Task 6 — the notices and the off switch (done 2026-12-16, verified by hand)
+
+Both notices hang off `_on_doc_changed`, so they fire on the first CHANGE, never on opening: a
+reader who only reads is never interrupted, because nothing is being copied for them. `dirty` is
+set by the mutation before `documentChanged` is emitted, which is what makes that hook work.
+
+**"What this does", once.** Says a copy is kept while there are unsaved changes, that the
+reader's own file is never touched, and that the copy goes as soon as they save or close. It
+carries the interval choice, because this is the one moment the reader learns the feature exists,
+which makes it the one moment "how much could I lose?" is a live question for them. Buried in a
+menu it would never be asked.
+
+**"Why this is NOT running", once, separately.** For a password-protected document, on its first
+change. Silence there would read as cover.
+
+**The off switch** is `File > Keep a recovery copy while editing`, default on, and turning it off
+deletes what is already on disk across every window - leaving copies behind after the reader has
+said they do not want them is the opposite of what they asked for, and the next launch would
+offer them back.
+
+`_recovery_enabled` is a module global rather than a per-window flag, because `recoverable()`
+lives on the document, which has no window to ask, and because every window must agree the moment
+it changes.
+
+### Two things found in the reader's hands, not in the code
+
+**Radio buttons were unreadable.** "It's a circle that just moves to the opposite of what I
+click" - the selected dot does not read in a dark theme, and `1½` did not render. Replaced with a
+dropdown that spells the choice out in words. Worth remembering for any future choice dialog in
+this app.
+
+**A once-per-run guard was needed on top of the setting.** `_on_doc_changed` fires on EVERY edit,
+so a notice left unticked would have returned after every single change. `_recovery_notice_shown`
+and `_protected_notice_shown` are module-level, so the notice appears at most once per run even
+when the reader does not dismiss it for good.
+
+### Verified by hand, 2026-12-16
+
+First change to a document brought the notice up with the dropdown; a second change did not bring
+it back. Unticking `Keep a recovery copy while editing` emptied the folder. Opening a
+password-protected PDF and changing it gave the second notice once, and with three documents open
+the folder held copies for the two unprotected ones and nothing for the protected one.
