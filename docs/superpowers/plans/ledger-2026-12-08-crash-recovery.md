@@ -109,3 +109,78 @@ only to stop a very long session growing it without bound.
 
 This is a defensive fix for a hole proven by inspection, not a root-cause fix for the observed
 orphan. Said plainly here so nobody later reads it as the latter.
+
+## Task 5 — the chooser (done 2026-12-15, verified by hand)
+
+`sort_recoveries` / `scan_recoveries` / `RecoveryDialog` / `_open_recovered` /
+`_discard_recoveries` / `_save_recovered`, plus the startup call from `main()` through
+`QTimer.singleShot(0, ...)` so the chooser is a message about work that survived, not a gate in
+front of the app. It runs in the primary instance only; a second launch hands its files over and
+exits, so it must never also offer what the first one is already showing.
+
+### Three deliberate departures from the plan
+
+**The never-saved row is not locked checked.** The plan said it "cannot be unchecked by
+accident". Unticking a row deletes nothing - the files stay and are offered again next launch -
+so the accident has no cost. The irreversible action is Discard, so the protection went there:
+Cancel is the default button, and a copy that exists nowhere else is called out in the text.
+
+**The row shows pages, not measurements.** `_recovery_tick` calls `recovery_snapshot()` with no
+count, deliberately: walking every annotation on every page during a recovery write is exactly
+what that method's docstring forbids. So "12 measurements" would never once have appeared. The
+page count is recorded with every copy and is always right. `measures` still renders when a
+caller supplies it.
+
+**Discard acts on what is ticked**, and both it and Open selected disable when nothing is - a
+button that visibly does nothing reads as a broken dialog.
+
+### Four holes found by reading it back, before it was ever run
+
+1. **A recovery copy must not be opened by its path.** MuPDF keeps a handle on a file it opened
+   and Windows refuses to replace or delete an open file - `save()` already carries that exact
+   comment for its own replace path. Opening by path would have silently stopped the copy being
+   refreshed while the recovered document was edited, and stopped `drop_recovery` clearing it on
+   save, so the next launch would offer back work already sitting in the reader's file.
+   `open_recovered` reads the bytes and opens from the stream.
+
+2. **Save-then-cancel must not close the document.** In `close_tab` and `closeEvent`, choosing
+   Save and then cancelling the file dialog closed anyway and dropped the recovery copy. Already
+   true for converted images before recovery existed; with recovery it would destroy the only
+   copy of the work. Both now refuse to close while the document is still dirty.
+
+3. **A recovered document must keep its name and its origin.** Caught from evidence: after
+   recovery the refreshed copy's JSON shrank 164 -> 139 bytes, because `open_recovered` clears
+   `path` and `source_path`, so the title fell back to "Untitled" and the path to null. A second
+   crash would then have offered an unnamed document claiming to be the only copy of itself while
+   the original sat on disk. `recovered_title` carries the name, and `recovery_snapshot` reports
+   `self.path or self.recovered_from` as the path, so the chain survives any number of
+   generations. Verified by hand across two crashes.
+
+4. **Paths display normalised.** Qt returns forward slashes; harmless everywhere else, but this
+   is the one dialog that has to look like it knows the reader's own machine.
+
+### An orphan hunt that came back empty - again
+
+Three pairs appeared where two were expected. Hypothesis: `closeEvent` never removes the tabs and
+nothing sets `WA_DeleteOnClose`, so a closed window would still hold dirty documents and still be
+ticking, minting a fresh id each time because `drop_recovery` cleared the old one.
+
+**Tested and disproven.** One document, dirty, copy written, its window closed with Discard: the
+pair vanished and nothing new appeared over the following minute. Qt destroys the window and the
+timer with it. The three pairs were simply three open documents - one opened by mistake and
+closed after the listing was taken. Recorded because the hypothesis is a plausible one that will
+occur to the next reader too, and it is wrong.
+
+### Verified by hand, 2026-12-15
+
+Killed with `Stop-Process -Name python -Force` while two documents were dirty, one of them a
+converted screenshot that was never saved. Both listed with sensible ages, page counts and the
+right origin lines; the heading did not claim a crash. Not now kept both files and the second
+launch said the same thing. Recovering brought back exactly what had been added. Cancel on the
+first-save prompt left the document open and unsaved. Save as a new file offered
+`<name> (recovered).pdf` and retired that document's copy while the other's survived. Discard
+removed only the ticked entry. Replace the original wrote back and cleared the pair.
+
+Testing note: `recovery_interval_s` in settings.json is read by `_recovery_interval()` already
+(Task 6 only adds the UI), so setting it to 5 makes every 30 s tick write and turns a 3.5 minute
+wait into a 40 second one. A backup is at settings.json.bak.

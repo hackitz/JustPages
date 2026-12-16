@@ -174,7 +174,7 @@ Open two windows, each with a dirty document. Wait for both to be written. Close
 - Consumes: Task 1's `decode_recovery_meta`, `describe_recovery_age`; Task 2's `recovery_paths`.
 - Produces: `scan_recoveries() -> list[dict]` — one entry per recoverable PDF found, newest first, each `{"id", "pdf", "meta"}` where `meta` may be None; `RecoveryDialog(entries, parent)` with `.chosen() -> list[dict]`.
 
-- [ ] **Step 1: Write the failing test for the scan's ordering and tolerance**
+- [x] **Step 1: Write the failing test for the scan's ordering and tolerance**
 
 ```python
 # A PDF whose JSON is missing or unreadable is still offered - the crash may
@@ -187,19 +187,19 @@ check("an entry with no metadata still sorts, last",
       ["c", "a", "b"])
 ```
 
-- [ ] **Step 2: Run it and watch it fail.**
+- [x] **Step 2: Run it and watch it fail.**
 
-- [ ] **Step 3: Implement `sort_recoveries(entries)` and `scan_recoveries()`**
+- [x] **Step 3: Implement `sort_recoveries(entries)` and `scan_recoveries()`**
 
 `scan_recoveries` lists `*.pdf` in the recovery folder, reads each sibling `.json` through `decode_recovery_meta`, tolerates a missing or unreadable one, and returns them through `sort_recoveries`. A `.tmp` file is ignored entirely.
 
-- [ ] **Step 4: Run it and watch it pass.**
+- [x] **Step 4: Run it and watch it pass.**
 
-- [ ] **Step 5: The dialog**
+- [x] **Step 5: The dialog**
 
 Heading: **"JustPages found unsaved work from an earlier session."** It must NOT say the app crashed — files can be present because the user chose "Not now" (Review Focus 4). One checked row per entry: display name, the measurement count when known, `describe_recovery_age(...)`, and beneath it either `unsaved changes to <path>` or, when `path` is None, `never saved — this copy is the only one` and the row is checked and cannot be unchecked by accident. A line reads `Undo history is not recovered.` Buttons: **Open selected**, **Not now**, **Discard…**. Escape and the window's close button both mean Not now, keeping every file.
 
-- [ ] **Step 6: Opening, and what the first save does**
+- [x] **Step 6: Opening, and what the first save does**
 
 Each chosen entry opens as a document with `path = None` and the original remembered. The first Ctrl+S does NOT silently pick for the user: it asks, naming the file.
 
@@ -213,11 +213,11 @@ Each chosen entry opens as a document with `path = None` and the original rememb
 
 "Save as a new file" is the default and offers `<name> (recovered).pdf`. "Replace the original" writes back to the remembered path. Both are one click, and neither happens by accident — which is the whole point, since the user may have crashed AFTER deciding they did not want those changes. Keeping both files is what makes comparing them possible at all. It opens **dirty**, because it is: that is what makes the close prompt and the title marker tell the truth. Its recovery files are left in place until it is saved or closed — the copy on disk is the only one until then. An entry whose path no longer exists opens exactly the same way; the dialog shows where it came from without implying the file is still there.
 
-- [ ] **Step 7: Discard**
+- [x] **Step 7: Discard**
 
 Asks once, naming the count, saying it cannot be undone, then deletes those entries' files.
 
-- [ ] **Step 8: Verify by hand**
+- [x] **Step 8: Verify by hand**
 
 Kill JustPages with Task Manager while two documents are dirty (one of them a converted image that was never saved). Relaunch: both are listed with sensible ages. Choose Not now; relaunch again and confirm they are still listed and the wording still does not claim a crash. Then recover both and confirm the never-saved one comes back whole.
 

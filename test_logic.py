@@ -480,6 +480,27 @@ check("a clock that went backwards does not produce a negative age",
       main.describe_recovery_age(2000.0, 1000.0), "less than a minute earlier")
 check("age of an unknown time", main.describe_recovery_age(None, 1000.0), "time unknown")
 
+# ---- crash recovery: ordering what was found ----
+# A PDF whose JSON is missing or unreadable is still OFFERED. The crash may
+# have landed between the two writes, and the document is the valuable half -
+# refusing to show it because we cannot say when it was taken would throw away
+# the very thing the reader is here for.
+check("newest first, and an entry with no metadata sorts last",
+      [e["id"] for e in main.sort_recoveries([
+          {"id": "a", "meta": {"when": 100.0}},
+          {"id": "b", "meta": None},
+          {"id": "c", "meta": {"when": 200.0}}])],
+      ["c", "a", "b"])
+check("nothing found", main.sort_recoveries([]), [])
+check("all unknown keeps the order it was given",
+      [e["id"] for e in main.sort_recoveries([
+          {"id": "x", "meta": None}, {"id": "y", "meta": None}])],
+      ["x", "y"])
+check("a metadata block with no timestamp counts as unknown",
+      [e["id"] for e in main.sort_recoveries([
+          {"id": "p", "meta": {}}, {"id": "q", "meta": {"when": 5.0}}])],
+      ["q", "p"])
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))

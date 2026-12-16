@@ -871,6 +871,64 @@ def describe_recovery_age(when, now):
     return "%d hour%s earlier" % (hours, "" if hours == 1 else "s")
 
 
+def _recovery_when(entry):
+    """The timestamp on one scanned entry, or None when we cannot tell."""
+    meta = entry.get("meta") if isinstance(entry, dict) else None
+    if not isinstance(meta, dict):
+        return None
+    try:
+        return float(meta.get("when"))
+    except (TypeError, ValueError):
+        return None
+
+
+def sort_recoveries(entries):
+    """What was found, newest first, with unknown times last.
+
+    An entry whose description is missing or unreadable is still returned. The
+    crash may have landed between the two writes, and the PDF is the half worth
+    having; refusing to offer it because we cannot say WHEN it was taken would
+    throw away the one thing the reader came back for. Entries with no time
+    keep the order they arrived in - there is nothing to sort them by, and
+    inventing one would imply knowledge we do not have.
+    """
+    known, unknown = [], []
+    for entry in entries:
+        (known if _recovery_when(entry) is not None else unknown).append(entry)
+    known.sort(key=_recovery_when, reverse=True)
+    return known + unknown
+
+
+def scan_recoveries():
+    """Every recovery copy left on this machine, newest first.
+
+    Entries are built from the PDF, because the PDF is the work; its sibling
+    JSON only describes it. A '.tmp' file is a write that was still in flight
+    and is ignored entirely - it may be half a document, and half a document
+    offered back as whole is worse than nothing.
+    """
+    try:
+        names = sorted(os.listdir(_recovery_dir()))
+    except Exception:
+        return []
+    found = []
+    for name in names:
+        if not name.lower().endswith(".pdf"):
+            continue
+        rid = name[:-4]
+        pdf_path, json_path = recovery_paths(rid)
+        if not os.path.isfile(pdf_path):
+            continue
+        raw = ""
+        try:
+            with open(json_path, "r", encoding="utf-8") as f:
+                raw = f.read()
+        except Exception:
+            raw = ""
+        found.append({"id": rid, "pdf": pdf_path,
+                      "meta": decode_recovery_meta(raw)})
+    return sort_recoveries(found)
+
 def takeoff_csv_rows(groups):
     """The takeoff as spreadsheet rows: a header, then each group's
     measurements followed by its subtotal, then a grand total per kind and
@@ -1538,6 +1596,115 @@ class RecoveryWriter(QRunnable):
                 pass
 
 
+class RecoveryDialog(QDialog):
+    """What was found, and what the reader wants done with it.
+
+    The heading never says the app crashed. Files can be sitting there because
+    the reader chose "Not now" last time, and telling someone their app crashed
+    when it did not is how a reader stops trusting the message that matters.
+
+    Nothing here deletes anything. Leaving a row unticked keeps its files
+    exactly where they are, to be offered again next launch; only Discard
+    removes anything, and it asks first.
+    """
+
+    DISCARD = 2          # a third outcome, beside Accepted and Rejected
+
+    def __init__(self, entries, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Unsaved work")
+        self._rows = []
+        lay = QVBoxLayout(self)
+
+        head = QLabel("JustPages found unsaved work from an earlier session.")
+        f = head.font()
+        f.setBold(True)
+        head.setFont(f)
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        sub = QLabel("Tick what you want back. Nothing is deleted unless you "
+                     "choose Discard.")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+
+        inner = QWidget()
+        rows = QVBoxLayout(inner)
+        rows.setContentsMargins(0, 4, 0, 0)
+        now = time.time()
+        for entry in entries:
+            meta = entry.get("meta") or {}
+            cb = QCheckBox(self._headline(meta, now))
+            cb.setChecked(True)
+            cb.toggled.connect(self._sync_open)
+            rows.addWidget(cb)
+            detail = QLabel(self._detail(meta))
+            detail.setWordWrap(True)
+            detail.setIndent(22)
+            rows.addWidget(detail)
+            self._rows.append((cb, entry))
+        rows.addStretch(1)
+        area = QScrollArea()
+        area.setWidget(inner)
+        area.setWidgetResizable(True)
+        area.setMinimumHeight(min(340, 64 * max(1, len(entries)) + 24))
+        lay.addWidget(area, 1)
+
+        # Said plainly rather than discovered later: the pages, the markup and
+        # the measurements come back, but the undo stack does not.
+        lay.addWidget(QLabel("Undo history is not recovered."))
+
+        bb = QDialogButtonBox()
+        self._open_btn = bb.addButton("Open selected", QDialogButtonBox.AcceptRole)
+        bb.addButton("Not now", QDialogButtonBox.RejectRole)
+        discard = bb.addButton("Discard…", QDialogButtonBox.DestructiveRole)
+        self._discard_btn = discard
+        self._open_btn.setDefault(True)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        discard.clicked.connect(lambda: self.done(self.DISCARD))
+        lay.addWidget(bb)
+        self.resize(560, self.sizeHint().height())
+
+    @staticmethod
+    def _headline(meta, now):
+        """One row's first line: what it is, how big it is, and how old.
+
+        Pages, not measurements: the page count is recorded with every copy
+        and is always right, while the measurement count is only ever filled
+        in by a caller that already had it. A figure that is sometimes stale
+        is worse than no figure at all in the one dialog that has to be
+        trusted.
+        """
+        bits = [str(meta.get("title") or "Recovered drawing")]
+        pages = meta.get("pages")
+        if isinstance(pages, int) and pages > 0:
+            bits.append("%d page%s" % (pages, "" if pages == 1 else "s"))
+        n = meta.get("measures")
+        if isinstance(n, int) and n > 0:
+            bits.append("%d measurement%s" % (n, "" if n == 1 else "s"))
+        bits.append(describe_recovery_age(meta.get("when"), now))
+        return "  —  ".join(bits)
+
+    @staticmethod
+    def _detail(meta):
+        """Where it came from - or that there is nowhere else it exists."""
+        if not meta:
+            return "where this came from could not be read"
+        if meta.get("path"):
+            return "unsaved changes to %s" % os.path.normpath(meta["path"])
+        return "never saved — this copy is the only one"
+
+    def _sync_open(self):
+        """Both buttons act on what is ticked, so neither offers to act on
+        nothing - a click that visibly does nothing reads as a broken dialog."""
+        any_ticked = bool(self.chosen())
+        self._open_btn.setEnabled(any_ticked)
+        self._discard_btn.setEnabled(any_ticked)
+
+    def chosen(self):
+        return [entry for cb, entry in self._rows if cb.isChecked()]
+
+
 class PdfDocument:
     """Thin wrapper around fitz.Document tracking path and dirty state."""
 
@@ -1550,6 +1717,8 @@ class PdfDocument:
         self.recovery_id = None     # set the first time a copy is written
         self.recovery_written = 0.0
         self.recovery_off = False   # set when the reader turns recovery off
+        self.recovered_from = None  # the file a recovered copy came from
+        self.recovered_title = None  # its name, when it has no path of its own
         self.original_path = None   # the file this was opened from (for safety)
         self.source_path = None    # original file when opened from a non-PDF
         self.converted = False
@@ -1596,6 +1765,38 @@ class PdfDocument:
             self._takeoff_meta = empty_takeoff_meta()
             self.meta_writable = True
             self.pin_counter = 0
+        self._undo = []
+        self._redo = []
+
+    def open_recovered(self, pdf_path, origin, title=None):
+        """Open a recovery copy WITHOUT holding its file open.
+
+        Read into memory and opened from the bytes, not from the path. On
+        Windows MuPDF keeps a handle on a file it opened, and Windows refuses
+        to replace or delete a file that is still open - which would silently
+        stop this document's own copy being refreshed while it is edited, and
+        stop it being cleared once the work is finally saved, so the next
+        launch would offer back work that is already in the reader's file.
+
+        It opens DIRTY and with no path: those changes are in no file the
+        reader can see, and the title marker, the close prompt and the first
+        save all depend on that being told truthfully.
+        """
+        with open(pdf_path, "rb") as f:
+            data = f.read()
+        self.doc = fitz.open(stream=data, filetype="pdf")
+        self._password = None
+        self.path = None
+        self.original_path = None
+        self.source_path = None
+        self.converted = False
+        self.recovered_from = origin
+        # Carried so a second crash can still say what this is: path and
+        # source_path are both None here, and without this the next copy would
+        # be offered back as an unnamed "Untitled".
+        self.recovered_title = title
+        self.dirty = True
+        self._load_takeoff_meta()
         self._undo = []
         self._redo = []
 
@@ -3729,11 +3930,16 @@ class PdfDocument:
             return None
         if not self.recovery_id:
             self.recovery_id = uuid.uuid4().hex[:12]
-        name = self.path or self.source_path
+        # A recovered document has no path of its own, but it is still unsaved
+        # changes TO something - saying so is what stops a second crash
+        # claiming this copy is the only one when the original is right there.
+        origin = self.path or self.recovered_from
+        name = origin or self.source_path
         meta = {"v": RECOVERY_META_VERSION,
                 "id": self.recovery_id,
-                "path": self.path,                 # None = never saved anywhere
-                "title": os.path.basename(name) if name else "Untitled",
+                "path": origin,                    # None = never saved anywhere
+                "title": (os.path.basename(name) if name
+                          else self.recovered_title or "Untitled"),
                 "when": time.time(),
                 "pages": self.page_count,
                 "measures": measures}
@@ -10212,6 +10418,187 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage(f"{doc.page_count} pages", 4000)
 
+    # ---- crash recovery: offering back what an earlier session left ----
+    def offer_recoveries(self):
+        """Show the chooser if anything was left behind. Never raises.
+
+        Called once, from the primary instance only, after the window is up: a
+        second launch hands its files over and exits, so it must never also
+        offer the recoveries the first one is already showing.
+        """
+        try:
+            entries = scan_recoveries()
+        except Exception:
+            return
+        if not entries:
+            return
+        dlg = RecoveryDialog(entries, self)
+        result = dlg.exec()
+        chosen = dlg.chosen()
+        if result == RecoveryDialog.DISCARD:
+            self._discard_recoveries(chosen)
+        elif result == QDialog.Accepted:
+            for entry in chosen:
+                self._open_recovered(entry)
+
+    def _open_recovered(self, entry):
+        """Open one recovery copy as an unsaved document.
+
+        It opens DIRTY and with no path of its own, which is the truth: the
+        changes in it are not in any file the reader can see. That is what makes
+        the title marker and the close prompt honest, and it is what stops the
+        first Ctrl+S quietly overwriting an original the reader may have crashed
+        while deciding against.
+        """
+        # Tabs are the licensed part; recovery is not. Rather than refuse, hand
+        # it to a window of its own, exactly as opening a file does.
+        if self.tabs.count() > 0 and not self._tabs_unlocked():
+            win = self._spawn_window()
+            win._open_recovered(entry)
+            return
+        meta = entry.get("meta") or {}
+        doc = PdfDocument()
+        self._apply_measure_prefs(doc)
+        try:
+            doc.open_recovered(entry["pdf"], meta.get("path"),
+                               meta.get("title"))
+        except Exception as e:
+            QMessageBox.critical(
+                self, "Couldn't recover",
+                "That recovered copy could not be opened:\n\n%s\n\nIt has been "
+                "left where it is, so you can try again." % e)
+            return
+        # Adopt the id, so this document's own save or close clears exactly the
+        # two files it came from - and so the timer refreshes that same copy
+        # rather than starting a second one beside it.
+        doc.recovery_id = entry.get("id")
+        doc.recovery_written = time.time()
+        view = PageView()
+        view._src_path = None            # nothing to remember page/zoom against
+        view.setAccessibleName("Document view")
+        view.stamp_spec = self._stamp_spec
+        self._apply_view_a11y(view)
+        view.set_document(doc)
+        view.setBackgroundBrush(self._canvas_color())
+        view.pageChanged.connect(self._on_page_changed)
+        view.documentChanged.connect(lambda v=view: self._on_doc_changed(v))
+        view.objectSelected.connect(lambda info, v=view: self._on_object_selected(v, info))
+        view.requestTool.connect(self._on_request_tool)
+        label = "%s  (recovered)" % (meta.get("title") or "Recovered drawing")
+        idx = self.tabs.addTab(view, label)
+        self.tabs.setCurrentIndex(idx)
+        self.statusBar().showMessage(
+            "Recovered — not saved anywhere yet. Save it where you want it.",
+            8000)
+
+    def _discard_recoveries(self, entries):
+        """Delete the chosen copies, after saying what that means.
+
+        The default button is Cancel, and a copy that exists nowhere else is
+        called out by name: this is the only irreversible thing the chooser can
+        do, and the reader has just been told these files are their safety net.
+        """
+        if not entries:
+            return
+        n = len(entries)
+        orphans = [e for e in entries if not (e.get("meta") or {}).get("path")]
+        text = ("Discard this recovered drawing?" if n == 1 else
+                "Discard these %d recovered drawings?" % n)
+        info = "This cannot be undone."
+        if orphans and n == 1:
+            info += ("\n\nIt was never saved anywhere else, so its changes "
+                     "are gone for good.")
+        elif len(orphans) == 1:
+            info += ("\n\nOne of them was never saved anywhere else, so its "
+                     "changes are gone for good.")
+        elif orphans:
+            info += ("\n\n%d of them were never saved anywhere else, so their "
+                     "changes are gone for good." % len(orphans))
+        box = QMessageBox(self)
+        box.setWindowTitle("Discard recovered work")
+        box.setIcon(QMessageBox.Warning)
+        box.setText(text)
+        box.setInformativeText(info)
+        box.setStandardButtons(QMessageBox.Discard | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Cancel)
+        if box.exec() != QMessageBox.Discard:
+            return
+        gone = 0
+        for entry in entries:
+            rid = entry.get("id")
+            if not rid:
+                continue
+            removed = False
+            for path in recovery_paths(rid):
+                try:
+                    os.remove(path)
+                    removed = True
+                except Exception:
+                    pass
+            gone += 1 if removed else 0
+        self.statusBar().showMessage(
+            "Discarded %d recovered %s" % (gone, "drawing" if gone == 1 else "drawings"),
+            5000)
+
+    def _save_recovered(self, view):
+        """The first save of a recovered document asks where it should go.
+
+        It does NOT pick for the reader. The original on disk is still whatever
+        they last saved, and they may well have crashed just after deciding they
+        did not want these changes - so writing over it unasked could destroy
+        the very version they meant to keep. Offering both is also what makes
+        comparing them possible at all.
+        """
+        doc = view.doc
+        orig = doc.recovered_from
+        if not orig:
+            self.save_file_as()          # never had a file; nothing to replace
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Recovered drawing")
+        box.setIcon(QMessageBox.Question)
+        box.setText("This drawing was recovered. Where should it go?")
+        shown = os.path.normpath(orig)
+        if os.path.isfile(orig):
+            box.setInformativeText(
+                "The original %s is still as you last saved it." % shown)
+        else:
+            box.setInformativeText(
+                "Its original file, %s, is no longer there." % shown)
+        as_new = box.addButton("Save as a new file…", QMessageBox.AcceptRole)
+        replace = box.addButton("Replace the original", QMessageBox.DestructiveRole)
+        cancel = box.addButton("Cancel", QMessageBox.RejectRole)
+        box.setDefaultButton(as_new)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is cancel or clicked is None:
+            return
+        if clicked is replace:
+            path = orig
+        else:
+            stem, ext = os.path.splitext(orig)
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Save recovered drawing",
+                "%s (recovered)%s" % (stem, ext or ".pdf"),
+                "PDF files (*.pdf)")
+            if not path:
+                return
+            if not path.lower().endswith(".pdf"):
+                path += ".pdf"
+        try:
+            doc.save(path)               # clears dirty and drops the copy
+        except Exception as e:
+            QMessageBox.critical(self, "Save failed", str(e))
+            return
+        doc.recovered_from = None
+        view._src_path = os.path.abspath(path)
+        idx = self.tabs.indexOf(view)
+        if idx >= 0:
+            self.tabs.setTabText(idx, os.path.basename(path))
+        self.setWindowTitle("JustPages — %s" % os.path.basename(path))
+        self._add_recent(path)
+        self.statusBar().showMessage("Saved", 3000)
+
     def _on_doc_changed(self, view):
         self._update_undo_action()
         self._maybe_original_notice(view)
@@ -10243,6 +10630,11 @@ class MainWindow(QMainWindow):
                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
             if r == QMessageBox.Save:
                 self._save(view)
+                # Still dirty means the save did not happen - cancelled, or it
+                # failed. Closing anyway would drop this document's recovery
+                # copy, which may be the only place those changes exist.
+                if view.doc.dirty:
+                    return
             elif r == QMessageBox.Cancel:
                 return
         if view:
@@ -10523,7 +10915,10 @@ class MainWindow(QMainWindow):
         if not doc.doc:
             return
         if not doc.path:               # untitled (e.g. a converted file)
-            self.save_file_as()
+            if doc.recovered_from:
+                self._save_recovered(view)
+            else:
+                self.save_file_as()
             return
         # Protect original: first save of edits goes to a copy, never the source
         if self._protect_original and doc.path == getattr(doc, "original_path", None):
@@ -10559,6 +10954,10 @@ class MainWindow(QMainWindow):
         default = v.doc.path or ""
         if not default and v.doc.source_path:
             default = os.path.splitext(v.doc.source_path)[0] + ".pdf"
+        if not default and v.doc.recovered_title:
+            # A recovered never-saved document: offer the name it had before
+            # the crash rather than an empty box.
+            default = os.path.splitext(v.doc.recovered_title)[0] + ".pdf"
         path, chosen = QFileDialog.getSaveFileName(
             self, "Save As", default, ";;".join(self._SAVE_AS_FILTERS))
         if not path:
@@ -10921,6 +11320,9 @@ class MainWindow(QMainWindow):
                     QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
                 if r == QMessageBox.Save:
                     self._save(v)
+                    if v.doc.dirty:      # cancelled or failed - see close_tab
+                        ev.ignore()
+                        return
                 elif r == QMessageBox.Cancel:
                     ev.ignore()
                     return
@@ -11253,6 +11655,9 @@ def main():
         _fit_on_screen(win)
     for path in paths:
         win.open_file(path)
+    # After the window is painted, not before: the chooser is a message
+    # about work that already survived, not a gate in front of the app.
+    QTimer.singleShot(0, win.offer_recoveries)
     return app.exec()
 
 

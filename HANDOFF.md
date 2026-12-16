@@ -205,6 +205,36 @@ items below this line are older and partly stale; the session log is the current
 
 Newest first. Append only — never delete or rewrite an entry.
 
+### 2026-12-15 — Crash recovery, Task 5: the chooser
+
+The dialog that offers back what an earlier session left. Heading: "JustPages found unsaved work
+from an earlier session." It never says the app crashed, because files can be sitting there
+because the reader chose Not now last time. One ticked row per copy with its name, page count
+and age, and beneath it either where it came from or "never saved — this copy is the only one".
+Buttons: Open selected, Not now, Discard… Escape and the X both mean Not now, keeping every file.
+
+A recovered document opens DIRTY with no path of its own, which is the truth, and its first
+Ctrl+S asks rather than choosing: Save as a new file… (default, offering "<name> (recovered).pdf")
+or Replace the original. The reader may well have crashed just after deciding they did not want
+those changes, so writing over the original unasked could destroy the version they meant to keep.
+
+Four holes found by reading it back before it was ever run, all fixed and all written up in
+docs/superpowers/plans/ledger-2026-12-08-crash-recovery.md: a recovery copy must be opened from
+BYTES (MuPDF holds the file open and Windows then refuses to delete it, so the copy would never
+be cleared on save); Save-then-cancel must not close the document (pre-existing, but with
+recovery it would destroy the only copy); a recovered document must carry its name and its origin
+forward or a SECOND crash offers an unnamed file claiming to be the only copy of itself; and
+paths display normalised, since Qt hands back forward slashes.
+
+An orphan hunt ran again and came back empty again. The hypothesis - that a closed window keeps
+ticking, because closeEvent never removes its tabs and nothing sets WA_DeleteOnClose - was tested
+directly and DISPROVEN. Qt destroys the window and its timer. Recorded in the ledger because it
+is a plausible theory that will occur to the next reader too.
+
+**Still outstanding before recovery ships:** the two Task 3 checks that have never been done -
+that a held drag defers the write, and that a read-only recovery folder leaves the app working
+(Review Focus 5). Then Task 6 (the notices, the interval choice and the off switch) and Task 7.
+
 ### 2026-12-15 — 1.0.19.0 SUBMITTED. The checkbox that lied
 
 A one-fix release, shipped on its own the same day it was found, because the confusion was
