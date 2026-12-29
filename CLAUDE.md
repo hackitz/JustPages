@@ -33,8 +33,8 @@ with PyInstaller → `makeappx.exe` into MSIX for the Microsoft Store.
 `main.py` is the entire application — about 361 KB and 8,860 lines (2026-09-20). **Anchor edits to
 symbol names** (`PdfDocument`, `PageView`, `MainWindow`), never line numbers.
 
-Versions (2026-09-20): **1.0.6.0 live** in the Microsoft Store; **1.0.8.0 in certification**
-(submission 13); **1.0.9.0 built, not uploaded** (`AppxManifest.xml` `Identity` says 1.0.9.0).
+Versions (2026-12-28): **1.0.19.0 live** in the Microsoft Store; **1.0.21.0 submitted and in
+review** (submission 25), not live yet (`AppxManifest.xml` `Identity` says 1.0.21.0).
 `HANDOFF.md` has the current detail. The version of record is `AppxManifest.xml`
 `Identity`, mirrored as the `APP_VERSION` constant near the top of `main.py`. `build-msix.ps1` keeps the two in
 sync — do not hand-edit one of them.
@@ -265,8 +265,9 @@ policy, and the Partner Center commerce declaration.
   which derives the folder the way the app does.
 - **Protect Original is default-on** — never silently overwrite the source; the first
   edit-save goes to a copy. Do not change that default.
-- **Calibration is per-session and is not saved in the file.** Reopening a drawing needs
-  re-calibration. This is by design.
+- **Each page's calibration is saved in the PDF**, on the page object (page key
+  `JustPagesScale`), so it follows the page through reordering and survives reopening once the
+  document is saved. Don't move it to a map keyed by page number or xref.
 - **Undo/redo stores full PDF-byte snapshots** — memory-heavy on huge PDFs, a known
   accepted tradeoff.
 - **Each window holds its own in-memory settings/recent copy**, so two windows saving can

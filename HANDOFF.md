@@ -35,151 +35,32 @@ privacy and legal - never swapped. No legal-entity name anywhere.
 > if it is current, nothing important lives only in a chat window. The contract for
 > keeping it that way is in the workspace root `CLAUDE.md` §10.
 
-**Last updated:** 2026-09-20. A new chat starts with `START-HERE-NEW-CHAT 2026-09-20.md` in this folder.
+**Last updated:** 2026-12-28, after 1.0.21.0 was submitted to the Store. A new chat starts with `START-HERE-NEW-CHAT 2026-12-28.md` in this folder.
 
 ---
 
 ## Current state
 
-**As of 2026-09-20:**
-- **1.0.6.0 is live.**
-- **1.0.8.0 is in certification** (submission 13).
-- **1.0.9.0 is built but not uploaded.** It adds Export To Word/pictures/text and more "Open with" types.
-- Source equals 1.0.9.0.
-- For what's left, see `START-HERE-NEW-CHAT 2026-09-20.md` §5.
+**As of 2026-12-28:**
+- **1.0.19.0 is live.**
+- **1.0.21.0 (crash recovery) is submitted and in review at the Microsoft Store** (submission
+  25, confirmed by Kev on 2026-12-28). **It is NOT live yet.** Built, tested by Kev, committed,
+  tagged `v1.0.21.0` and pushed.
+- 1.0.20.0 was built and never submitted.
+- Source equals 1.0.21.0.
 
-Everything below this paragraph is older, from 09-15 and earlier, and describes versions that
-have since been replaced. It is kept for history.
-
-Python 3 + PySide6 + PyMuPDF desktop PDF reader/editor, packaged with PyInstaller into
-MSIX. **v1.0.2.0 is LIVE and fully published on the Microsoft Store** — confirmed by Kev
-against Partner Center on 2026-09-13. That package was built 2026-09-10, *after* licensing (09-07), Print and
-Select Text (09-09), so all three are in customers' hands. It does **not** have the
-single-instance handoff, which was written on 09-13.
-`main.py` is the entire app — ~152 KB, roughly 4,010 lines. Anchor edits to symbol names
-(`PdfDocument`, `PageView`, `MainWindow`), never line numbers.
-
-Store product ID `9NBQ39WBW1TQ`, identity `HackitzLabs.JustPages`.
-
-**Licensing is implemented, verified on a real machine, and shipped** (in the live 1.0.2.0
-package). Payhip `FfwEZ`, **$4.99**, 2-year term from
-activation, licence keys **on**. Free forever to read one document at a time; 30 days fully
-unlocked; a second simultaneous document then needs a key. One network call ever, at
-Activate, to the Cloudflare Worker (`hackitzlabs-licence.hackitzlabs.workers.dev`, product
-`justpages`). Every branch was exercised on a real machine incl. a real purchased key
-(2026-09-07). `verify.php` is retired to `_to_delete\`.
-
-**1.0.3.0 is built and ready to submit.** Kev ran `build-msix.ps1` on 2026-09-13 15:16;
-`AppxManifest.xml`, `APP_VERSION` and `dist\JustPages_1.0.3.0.msix` all read 1.0.3.0. It is the
-first package containing Print, Select Text, the toolbar/menu reorg **and** the single-instance
-handoff. `Qt6Network.dll` (1.77 MB) and `QtNetwork.pyd` are both in `dist\JustPages\_internal\
-PySide6\`, so the new Qt module bundled correctly, and the package grew only ~16 KB against
-1.0.2.0 — most of Qt6Network was evidently already being collected. Not submitted — it is the next
-upload, and the only thing in it that customers do not already have is the single-instance
-handoff. **Do not rebuild to submit it:** 1.0.3.0 is already built from the current source, and
-a plain `build-msix.ps1` run would pointlessly bump to 1.0.4.0.
-
-**What is in the 1.0.3.0 package:**
-- **Print** — File ▸ Print… (Ctrl+P) → `MainWindow.print_document` (QPrinter/QPrintDialog,
-  page-range; pages rasterised **with annotations** at up to 300 dpi via
-  `PdfDocument.render_page_qimage`). Closes a real gap: the live listing already advertised
-  "Print or save an updated copy" while the app had none.
-- **Select Text** — new `text` tool: drag to copy text to the clipboard (Ctrl+C re-copies);
-  `PdfDocument.selected_text` + `PageView._select_text`.
-- **UI reorg** — the toolbar is tidied into grouped dropdowns (Annotate ▾ / Edit ▾ / Pages ▾)
-  and renamed from "Main" to "Toolbar"; every action is mirrored into new **Edit** and
-  **Tools** menus (+ Tools ▸ Pages) so nothing lives only on the toolbar. Right-click still
-  hides it.
-- **Single instance (2026-09-13, revised same day after Kev tested it)** — a PDF opened from
-  outside JustPages now becomes a **tab** in the running copy instead of a new program.
-  `main()` hands its file paths over a per-user named pipe and exits. Which copy is the main
-  one is decided by a **Win32 named mutex**, not by `QLocalServer.listen()`: Kev proved on
-  Qt 6.11.1 that on Windows a second `listen()` on a name in use returns True, so the first
-  version could still end up with three processes from three simultaneous opens. Also closes a
-  cross-process licence-gate hole. **Verified by Kev on 2026-09-13 running from source — all
-  nine checks, including the three-at-once case and the licence prompt on the second document.
-  In the 1.0.3.0 package; not yet exercised inside MSIX.**
-
-**Source has since moved past 1.0.3.0 (2026-09-15) and none of it is in any package.**
-Three UI changes from Kev: the Pages and Form Fields panels can now be shown and hidden
-(View menu, F4 / F5), Select Text is a real word-flow selection with a visible highlight
-instead of a rectangle marquee, and pages are rasterised at the display's device pixel
-ratio so they stop looking grainy. Source only - nothing built, nothing run.
-
-**Open, unanswered: `dist\JustPages_1.0.4.0.msix` exists, built 2026-09-13 15:57**, and
-`AppxManifest.xml` + `APP_VERSION` both read **1.0.4.0**, not 1.0.3.0. That looks like a
-plain `build-msix.ps1` run bumping the version, 41 minutes after 1.0.3.0 was built; the two
-packages differ by 2 bytes. Nobody has said which of the two is meant to be submitted, and
-this file said 1.0.3.0 was the next upload before 1.0.4.0 appeared. **Ask Kev before
-uploading either.**
+The older status text that sat here (September, 1.0.2.0 to 1.0.9.0) was removed on 2026-12-28
+because it misled new chats. It is in git history, and the session log below is untouched.
 
 ## Next up
 
-*2026-09-20: the export batch (Word, pictures, text, extra "Open with" types) is in source and waiting
-for Kev's test. Logged for later: **opening Word, Excel and PowerPoint files by converting them
-through Microsoft Office when it is installed** (about a day; only on PCs that have Office). The
-items below this line are older and partly stale; the session log is the current record.*
-
-*Item 6 is the first thing to do now - source has changed since any package was built.*
-
-1. **Submit 1.0.3.0.** Nothing to rebuild — upload the existing
-   `dist\JustPages_1.0.3.0.msix`, paste `STORE-CERT-NOTE.txt` into Additional Testing Info, and
-   use this release note: "Improved: a PDF opened from Windows now opens as a tab in the
-   running app instead of a second window." (Print, Select Text and the menu reorg already
-   shipped in 1.0.2.0 — do not re-announce them.) **What this update actually fixes for
-   customers:** in the live 1.0.2.0 build every PDF opened from outside the app starts its own
-   process, so it gets its own window whatever the preference says, and because
-   `_documents_open()` only counts one process the one-document licence limit can be stepped
-   over that way. Both are closed in 1.0.3.0."
-2. **Re-test the single-instance handoff from the `.pdf` association once 1.0.3.0 is
-   installed.** The association was pointed at JustPages on 2026-09-13 (Kev: it shows in
-   Settings ▸ Default apps and in Open with), so the path finally exists — but the installed
-   build is **1.0.2.0, which has no single-instance code**, so double-clicking still opens a
-   window per file. That is expected, not a regression. The real test is after 1.0.3.0 is
-   published and installed: double-click three PDFs, expect one window with three tabs.
-3. **Payhip delivery note — FOUND, and the HQ's plan for it does not work.** It is
-   **Settings ▸ Advanced Settings ▸ Email Receipt** (`payhip.com/settings/account`, at the very
-   bottom): Subject currently reads "Thank you for your purchase!", Message is **empty**. It is
-   **account-wide, not per product** — there is no per-product delivery-note field anywhere on
-   the product edit page. So the canonical JustPages delivery note in the HQ
-   `Product Description.md` **cannot be pasted there**: every Payhip buyer (Just Cache, ReTab,
-   qBittorrent, MDS, KORVEX Server, JustMail for Windows) would receive JustPages redemption
-   steps. Two ways out, and both need Kev + the branding chat: (a) a product-neutral
-   account-wide receipt message, or (b) put the per-product instructions in the **product file**,
-   which is per-product — see item 4. Nothing was changed.
-4. **The Payhip deliverable is `JustPages-Download-Instructions.pdf`, 687 kb, the product's
-   only file** (seen on the product edit page 2026-09-13; **contents still not read — Kev is
-   handling it himself**). Do not burn another session trying to fetch it: Payhip serves it from
-   a signed `pe56d.s3.amazonaws.com` link, `device_bash` cannot reach S3 (the egress proxy
-   returns 403 on CONNECT), navigating Chrome to the signed URL did not save a file, and a
-   PowerShell `Invoke-WebRequest` to the workspace folder produced nothing either. If it is ever
-   needed in a session again, the cheap route is Kev attaching the PDF to the chat.) Buyers now buy a key, not the app, so
-   download instructions are the wrong document. Because the receipt email is account-wide
-   (item 3), **this file is the only per-product place redemption instructions can live**, which
-   makes replacing it the likely fix rather than a tidy-up. New customer-facing artifact →
-   branding chat signs off the wording; the approved text already exists as the "Delivery note"
-   block in the HQ `Product Description.md`.
-5. **Brand-shaped — for the branding chat, do not fix here:** the live listing's screenshots
-   are the older app UI, and the store logos may still be the old "JP" monogram rather than
-   the new fanned-JP icon in the package. (The "Print" the listing already advertised now
-   actually exists in source, and ships with the build above.)
-6. **Run the app once** (`python main.py` — no build needed for a source run) to eyeball the
-   licence strings, the new Print dialog, the reorganised toolbar + new Edit/Tools/Pages
-   menus, the single-instance behaviour, **and the three 2026-09-15 changes: the F4/F5 panel
-   toggles, word-flow Select Text, and page sharpness.** The manual script for the
-   2026-09-15 work is in the top log entry; the one for single instance is in the **second**
-   2026-09-13 entry ("single instance hardened"). Note `.pdf` on this machine opens with
-   **PDFgear**, so a double-click tests PDFgear, not JustPages — use right-click ▸ Open with,
-   or a second terminal.
-7. Delete `_to_delete\`.
+1. Kev commits the docs changed after the tag (commands in `GIT-PENDING.md`, laptop).
+2. Once 1.0.21.0 is live: the "once it is live" step in the start file, section 3.
+3. Then Kev picks from section 5 of the start file.
 
 ## Blocked / waiting on
 
-- **Nothing waiting on a store review** — Submission 10 passed and is live. The Print update
-  is the next thing to build and submit (Next up #1).
-- **Nobody has installed JustPages yet** (Kev, 2026-09-07). So there is no upgrade path to
-  worry about and no grandfathering question: the licensing build can be the first one real
-  users ever see. Do not reintroduce that concern in a later session.
+- Microsoft Store review of 1.0.21.0.
 
 ## Don't repeat
 
@@ -189,13 +70,14 @@ items below this line are older and partly stale; the session log is the current
   read-only install.
 - **Version must be four parts ending in `0`.**
 - **Protect Original is default-on** — never silently overwrite the source. Do not change it.
-- **Calibration is per-session and not saved in the file.** By design.
+- **Each page's scale IS saved in the PDF** (page key `JustPagesScale`) since the takeoff work.
 - **Sanitising uses `doc.scrub(...)` plus `_strip_catalog_actions`** because `scrub` leaves
   inline catalog JavaScript. Do not drop the second half.
 - **The app always applies its own QSS** and deliberately does not fall through to the OS
   palette — that made "light" look dark on a dark-mode Windows.
-- **There is no committed test suite.** Tests were one-off scripts, run and deleted. Do not
-  claim tests pass.
+- **`test_logic.py` is the test suite.** Logic only. Anything on screen is checked by hand.
+- **Don't rebuild just because the `.msix` is missing.** Repack `dist\JustPages` with makeappx
+  (command in the start file). A rebuild bumps the version and orphans the tag.
 - Each window holds its own in-memory settings copy, so two windows saving can clobber
   `settings.json` / `recent.json`. Known.
 
@@ -204,6 +86,34 @@ items below this line are older and partly stale; the session log is the current
 ## Session log
 
 Newest first. Append only — never delete or rewrite an entry.
+
+### 2026-12-28 — 1.0.21.0 submitted, in review. NOT live yet
+
+Kev confirmed on 2026-12-28 that 1.0.21.0 (crash recovery) is submitted and in review at the
+Microsoft Store (submission 25). It is not live. 1.0.19.0 is still the live version.
+
+Notes only: `HANDOFF.md`, the start file and two out-of-date facts in `CLAUDE.md` were updated.
+No app code changed, and no build, test or git was run.
+
+### 2026-12-28 — 1.0.21.0 built, tagged and prepared. NOT yet submitted
+
+Crash recovery, shipping alone. The two outstanding Task 3 checks passed on 2026-12-16: a
+half-finished gesture defers the write, and an unreadable recovery folder leaves the app working.
+Snapshot cost measured at 147 ms for a 64 MB file, so no size limit.
+
+1.0.20.0 was built on 2026-12-17 and never submitted. A copy found 12 days later read "288 hours
+earlier"; ages now switch to days, with four tests, and it was rebuilt as 1.0.21.0. Kev tested the
+packaged build.
+
+Submission 25: What's new, description, features ("Print preview" retired for crash recovery,
+Kev's choice), and certification notes are saved and read back. The certification notes field
+caps at 6000 characters and is at 5995.
+
+**The .msix went missing from `dist` after the build,** leaving only a 100 MB file named
+`...msix-chunking-...`, which looks like a Nextcloud upload fragment. Exactly how the real file
+was lost was not established. The app chat first told Kev a full rebuild was needed. That was
+wrong: the built app was intact, and repacking it gave the package back at the same version.
+`dist` is now unticked in Nextcloud on the laptop.
 
 ### 2026-12-16 — Crash recovery, Task 6: the notices and the off switch
 
