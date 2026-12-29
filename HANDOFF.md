@@ -35,17 +35,16 @@ privacy and legal - never swapped. No legal-entity name anywhere.
 > if it is current, nothing important lives only in a chat window. The contract for
 > keeping it that way is in the workspace root `CLAUDE.md` §10.
 
-**Last updated:** 2026-12-28, after 1.0.21.0 was submitted to the Store. A new chat starts with `START-HERE-NEW-CHAT 2026-12-28.md` in this folder.
+**Last updated:** 2026-12-28, after 1.0.21.0 went live in the Store. A new chat starts with `START-HERE-NEW-CHAT 2026-12-28.md` in this folder.
 
 ---
 
 ## Current state
 
 **As of 2026-12-28:**
-- **1.0.19.0 is live.**
-- **1.0.21.0 (crash recovery) is submitted and in review at the Microsoft Store** (submission
-  25, confirmed by Kev on 2026-12-28). **It is NOT live yet.** Built, tested by Kev, committed,
-  tagged `v1.0.21.0` and pushed.
+- **1.0.21.0 (crash recovery) is LIVE in the Microsoft Store** (submission 25, confirmed by
+  Kev on 2026-12-28). Built, tested by Kev, committed, tagged `v1.0.21.0` and pushed.
+- Nothing is in review.
 - 1.0.20.0 was built and never submitted.
 - Source equals 1.0.21.0.
 
@@ -54,13 +53,25 @@ because it misled new chats. It is in git history, and the session log below is 
 
 ## Next up
 
-1. Kev commits the docs changed after the tag (commands in `GIT-PENDING.md`, laptop).
-2. Once 1.0.21.0 is live: the "once it is live" step in the start file, section 3.
-3. Then Kev picks from section 5 of the start file.
+Kev commits the docs (commands in `GIT-PENDING.md`, laptop).
+
+**Feature order, decided by Kev on 2026-12-28:**
+
+- **(a) Next release:** Fit Page, Full Screen, and shortcuts to synced cloud folders
+  (Nextcloud, Google Drive, OneDrive).
+- **(b) After that:** built-in Nextcloud / WebDAV open and save. Off until the user sets it up.
+  Files go straight to the user's own server, never through HackitzLabs. **The privacy page must
+  change before it ships**, because it says the app goes online only for licence activation.
+- **(c) Later, maybe:** built-in Google Drive.
+
+Also still on the list: Takeoff Increments 4 and 5.
+
+On the next submission, untick the OneDrive backup declaration (`RELEASE-CHECKLIST.md`,
+section 6).
 
 ## Blocked / waiting on
 
-- Microsoft Store review of 1.0.21.0.
+- Nothing.
 
 ## Don't repeat
 
@@ -86,6 +97,16 @@ because it misled new chats. It is in git history, and the session log below is 
 ## Session log
 
 Newest first. Append only — never delete or rewrite an entry.
+
+### 2026-12-28 — 1.0.21.0 is LIVE
+
+Live in the Microsoft Store, per Kev. **The version was not read back from the public Store
+page**, because the page would not fully load.
+
+The privacy page, website app page 277 and `PRODUCT-STATUS-BOARD.md` were handed to the
+branding chat, and Kev reports that as done.
+
+Kev decided the feature order (see "Next up"). Notes only: no app code, build, test or git.
 
 ### 2026-12-28 — 1.0.21.0 submitted, in review. NOT live yet
 

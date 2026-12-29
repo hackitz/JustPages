@@ -33,8 +33,8 @@ with PyInstaller → `makeappx.exe` into MSIX for the Microsoft Store.
 `main.py` is the entire application — about 361 KB and 8,860 lines (2026-09-20). **Anchor edits to
 symbol names** (`PdfDocument`, `PageView`, `MainWindow`), never line numbers.
 
-Versions (2026-12-28): **1.0.19.0 live** in the Microsoft Store; **1.0.21.0 submitted and in
-review** (submission 25), not live yet (`AppxManifest.xml` `Identity` says 1.0.21.0).
+Versions (2026-12-28): **1.0.21.0 live** in the Microsoft Store (submission 25); nothing in
+review (`AppxManifest.xml` `Identity` says 1.0.21.0).
 `HANDOFF.md` has the current detail. The version of record is `AppxManifest.xml`
 `Identity`, mirrored as the `APP_VERSION` constant near the top of `main.py`. `build-msix.ps1` keeps the two in
 sync — do not hand-edit one of them.

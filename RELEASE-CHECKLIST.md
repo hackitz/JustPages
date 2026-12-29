@@ -108,6 +108,10 @@ attempts). Saving is not the same as saved.
 Store commerce system" must stay ticked** on every submission. It is Store policy
 10.8.1 and an unticked box failed certification on 2026-09-19.
 
+**"Windows can include this product's data in automatic backups to OneDrive" must be
+UNTICKED on the next submission, and stay unticked.** Recovery copies are unencrypted
+documents and must not end up in a cloud backup. It was still ticked for 1.0.21.0.
+
 ## 7. Publish the source for this version (AGPL — not optional)
 
 JustPages is licensed under the GNU AGPL v3, because PyMuPDF is. Anyone who receives the
