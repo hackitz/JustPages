@@ -479,6 +479,13 @@ check("age, hours", main.describe_recovery_age(1000.0, 1000.0 + 150 * 60), "2 ho
 check("a clock that went backwards does not produce a negative age",
       main.describe_recovery_age(2000.0, 1000.0), "less than a minute earlier")
 check("age of an unknown time", main.describe_recovery_age(None, 1000.0), "time unknown")
+check("age, just under a day", main.describe_recovery_age(0.0, 86399.0),
+      "23 hours earlier")
+# A copy found 12 days later must not be described as "288 hours earlier".
+check("age, one day", main.describe_recovery_age(0.0, 86400.0), "1 day earlier")
+check("age, not quite two days is still one", main.describe_recovery_age(0.0, 172799.0),
+      "1 day earlier")
+check("age, days", main.describe_recovery_age(0.0, 288 * 3600.0), "12 days earlier")
 
 # ---- crash recovery: ordering what was found ----
 # A PDF whose JSON is missing or unreadable is still OFFERED. The crash may

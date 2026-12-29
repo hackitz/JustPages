@@ -227,3 +227,56 @@ First change to a document brought the notice up with the dropdown; a second cha
 it back. Unticking `Keep a recovery copy while editing` emptied the folder. Opening a
 password-protected PDF and changing it gave the second notice once, and with three documents open
 the folder held copies for the two unprotected ones and nothing for the protected one.
+
+## The two Task 3 checks, finally run (2026-12-16) — Review Focus 5 CLEARED
+
+Both had been carried forward unverified since 2026-12-15 and were the last thing standing
+between recovery and a release.
+
+**A held gesture defers the write.** Tested through `_area_pts` rather than a held mouse button:
+a part-placed area polygon keeps `_mid_gesture()` true with the button UP, which leaves the
+tester's hands free to run commands while the app sits in exactly the state that must defer. One
+dirty document, copy at 5:21:18, two corners of an area measurement placed and left hanging for
+two and a half minutes with the interval at 90 s: timestamp unchanged. Finishing the measurement
+and waiting 40 s produced 5:30:48. So it defers, it does not block - which is the part worth
+proving, since a gate that never reopened would be worse than no gate.
+
+**A recovery folder that cannot be written leaves the app working.** `icacls /deny (W)` on the
+folder alone. It turned out to deny LISTING as well as writing, which makes the test harder than
+planned: `scan_recoveries` could not even enumerate the folder at startup. It returned empty
+rather than raising, every write failed silently, and the reader marked up, measured, saved and
+undid with no dialog, no stall and no trace in the console. Permission restored afterwards with
+`icacls /remove:d`.
+
+Noted in passing, NOT recovery's doing: launching after a killed process prints
+`QLocalSocket::waitForDisconnected() is not allowed in UnconnectedState` from the single-instance
+check. Harmless, pre-existing, worth tidying on its own.
+
+## Task 7 Step 1 — what a snapshot costs, measured (2026-12-16)
+
+The write is on a worker, but the document must be turned into bytes on the thread that owns it,
+because PyMuPDF is not thread-safe. That is the only part a reader can feel.
+
+| file | pages | size | tobytes median | worst |
+|---|---|---|---|---|
+| takeoff-stress.pdf | 120 | 0.4 MB | 24.2 ms | 35.2 ms |
+| takeoff-test-drawing.pdf | 3 | 0.0 MB | 2.7 ms | 2.9 ms |
+| _snapshot_big.pdf (built for this) | 6 | 64.2 MB | 147.3 ms | 148.2 ms |
+
+The stress file is page-heavy but byte-light, so it measures per-page work. The 64 MB file was
+built out of random pixels - random data does not compress, so the megabytes are real - to stand
+in for a scanned drawing set, which is the shape that actually costs. Roughly 2.3 ms per MB, so a
+128 MB set would be about 300 ms.
+
+**Decision: no size threshold.** The plan allowed for skipping documents over some size and
+saying so in the UI. The idle gate already does what that threshold was for: a snapshot only runs
+with the mouse up and no gesture pending, so the cost lands in a pause between actions, once per
+interval - not mid-stroke. 147 ms in a pause every 90 seconds is not felt, and telling someone
+with a big scanned set that they are not protected is a worse trade than a pause they will not
+notice.
+
+**Known gap, recorded rather than built for:** a document too big to serialise at all raises
+inside `recovery_snapshot()`, the tick swallows it and carries on - correct for keeping the app
+up, but the reader is not told their document is uncovered. Nobody has hit this; building UI for
+it now would be speculative. Written down so a future report lands on a baseline instead of a
+guess.

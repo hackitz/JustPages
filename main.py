@@ -70,7 +70,7 @@ from PySide6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 APP_TITLE = "JustPages — PDF Reader and Editor"
-APP_VERSION = "1.0.19"   # kept in sync with AppxManifest.xml by build-msix.ps1
+APP_VERSION = "1.0.21"   # kept in sync with AppxManifest.xml by build-msix.ps1
 # Where the Corresponding Source for THIS build is published. The AGPL requires
 # that anyone who receives the program can get the matching source, so this must
 # point at a public repository holding the tag for the shipped version.
@@ -875,7 +875,13 @@ def describe_recovery_age(when, now):
     if mins < 60:
         return "%d minute%s earlier" % (mins, "" if mins == 1 else "s")
     hours = mins // 60
-    return "%d hour%s earlier" % (hours, "" if hours == 1 else "s")
+    if hours < 24:
+        return "%d hour%s earlier" % (hours, "" if hours == 1 else "s")
+    # Days, once there are any. Hours never stop counting on their own, and a
+    # copy found a fortnight later reading "288 hours earlier" tells the reader
+    # nothing at the one moment they need to judge whether it is worth having.
+    days = hours // 24
+    return "%d day%s earlier" % (days, "" if days == 1 else "s")
 
 
 def _recovery_when(entry):

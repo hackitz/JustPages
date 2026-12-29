@@ -1,8 +1,11 @@
-JustPages - Notes for certification (as live in Partner Center, submission 13, 2026-09-20)
-Paste into Partner Center -> JustPages -> Supplemental info -> Additional Testing Information.
-Customers never see it. The master copy is in HackitzLabs-HQ:
-  01-Products\JustPages for Windows\Release\Certification Notes (live 2026-09-20).md
-Change that file and Partner Center together; this file is a copy of it.
+JustPages - Notes for certification
+
+*** THIS COPY IS STALE (it is the 2026-09-20 text). ***
+The live field was corrected on 2026-12-07 (licence model) and rewritten on 2026-12-28 for
+crash recovery. The current master is:
+  HackitzLabs-HQ\01-Products\JustPages for Windows\Release\Certification Notes (live 2026-12-28).md
+Partner Center holds the authoritative value. THE FIELD CAPS AT 6000 CHARACTERS - it is at
+5995, so anything added has to displace something. Read the WHOLE field before editing it.
 ============================================================================
 
 RESPONSE TO 10.8.1 FINDING (Help > Unlock JustPages)

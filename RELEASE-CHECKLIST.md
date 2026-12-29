@@ -87,6 +87,13 @@ package actually does? Check each one that the release touched:
   the licence model that died on 2026-11-05, and still introducing exporting as "new in this
   version" — that was 1.0.9.0. It is what a reviewer reads, and what a refund dispute is
   argued from.
+  **The field caps at 6000 characters and is currently at 5995.** Anything added has to
+  displace something old, so condense a previous release's test steps rather than appending.
+  Partner Center truncates silently at the cap: on 2026-12-28 an edit cut off the NETWORK USE
+  section and the end of the privacy-policy URL, and nothing on the page said so. Check the
+  length and read the tail back after saving.
+  Setting the field by script does not stick, either - the page saved its own unchanged state
+  and reported success. Put the text in through the field itself and reload to confirm.
 - The canonical copy in
   `folder-for-branding\HackitzLabs-HQ\01-Products\JustPages for Windows\Store Listing\`
   — update it in the same pass or the two drift.

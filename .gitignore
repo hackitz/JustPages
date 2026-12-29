@@ -60,3 +60,6 @@ takeoff-stress.pdf
 *_safe.pdf
 *_smaller.pdf
 *(recovered).pdf
+check_snapshot.py
+check_snapshot_big.py
+_snapshot_big.pdf
