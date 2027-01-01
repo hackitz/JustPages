@@ -720,6 +720,22 @@ def label_font_size(page_width, page_height, multiplier=1.0):
     return max(6.0, min(72.0, fs))
 
 
+FIT_PAGE_MARGIN = 24      # viewport pixels left around a page by View > Fit Page
+
+
+def fit_page_zoom(page_w, page_h, view_w, view_h, margin=FIT_PAGE_MARGIN):
+    """Zoom at which a whole page fits the view, or None if there is no answer.
+
+    page_w/page_h are the page AS SHOWN (rotation and crop already applied), in
+    points; view_w/view_h are viewport pixels. None for an empty page or a view
+    too small to leave any room, so the caller keeps the zoom it has.
+    """
+    room_w, room_h = view_w - margin, view_h - margin
+    if page_w <= 0 or page_h <= 0 or room_w <= 0 or room_h <= 0:
+        return None
+    return min(room_w / page_w, room_h / page_h)
+
+
 def format_length(pts, scale, unit):
     """A length for display. Uncalibrated falls back to true PDF inches."""
     if scale:
@@ -5338,6 +5354,7 @@ class PageView(QGraphicsView):
         self.zoom = 1.0
         self.page_items = []       # QGraphicsPixmapItem per page
         self.page_tops = []        # y offset of each page in scene coords
+        self._shown = None         # (page, scroll value) from show_page()
         self.tool = None           # None (pan) | highlight | pen | note | rect | oval | delete
         self.annot_color = (1, 0, 0)   # RGB floats 0–1 for new annotations
         self.annot_width = 1.5
@@ -5441,6 +5458,7 @@ class PageView(QGraphicsView):
         scene.clear()
         self.page_items = []
         self.page_tops = []
+        self._shown = None
         # scene.clear() destroyed any selection bands; page indices may have moved
         self._selecting = False
         self._sel_anchor = None
@@ -5497,6 +5515,60 @@ class PageView(QGraphicsView):
         w_pdf, _ = self.doc.page_size(self.current_page())
         avail = self.viewport().width() - 24
         self.set_zoom(avail / w_pdf)
+
+    def fit_page(self):
+        """Zoom so the whole current page is visible, and show it from the top."""
+        if not self.doc or self.doc.page_count == 0:
+            return
+        page = self.shown_page()
+        w_pdf, h_pdf = self.doc.page_size(page)
+        zoom = fit_page_zoom(w_pdf, h_pdf,
+                             self.viewport().width(), self.viewport().height())
+        if zoom is None:
+            return
+        self.set_zoom(zoom)
+        self.show_page(page)
+
+    def show_page(self, index):
+        """goto_page, remembering which page was asked for.
+
+        At the end of a document the last pages cannot scroll up to the top of
+        the window, so current_page() would still report an earlier one.
+        """
+        self.goto_page(index)
+        self._shown = (index, self.verticalScrollBar().value())
+
+    def shown_page(self):
+        """The page from show_page() until the reader scrolls, else the top one."""
+        if (self._shown is not None
+                and self._shown[1] == self.verticalScrollBar().value()):
+            return self._shown[0]
+        return self.current_page()
+
+    def step_page(self, delta):
+        """Move one whole page (Page Up / Page Down in Full Screen)."""
+        if self.page_items:
+            last = len(self.page_items) - 1
+            self.show_page(max(0, min(last, self.shown_page() + delta)))
+
+    def drop_gestures(self):
+        """Abandon anything half-drawn. Its screen coordinates die with a re-zoom."""
+        try:
+            self._clear_pending(silent=True)
+            self._clear_area()
+            for item in (self._rubber, self._line_item):
+                if item is not None:
+                    self.scene().removeItem(item)
+        except RuntimeError:
+            pass        # an earlier relayout already deleted the scene items
+        self._pending_items = []
+        self._area_items = []
+        self._area_pts = []
+        self._area_preview = None
+        self._rubber = None
+        self._line_item = None
+        self._ink_points = None
+        self._ink_item = None
 
     def current_page(self):
         """Top-most visible page index."""
@@ -6238,6 +6310,12 @@ class PageView(QGraphicsView):
             self._status("No selectable text there (a scanned page may need OCR first)")
 
     def keyPressEvent(self, ev):
+        if (ev.key() in (Qt.Key_PageUp, Qt.Key_PageDown)
+                and getattr(self.window(), "_fs", None) is not None
+                and not ev.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier
+                                          | Qt.AltModifier)):
+            self.step_page(1 if ev.key() == Qt.Key_PageDown else -1)
+            return
         if self._pending:
             if ev.key() in (Qt.Key_Return, Qt.Key_Enter):
                 self._accept_pending()
@@ -7443,6 +7521,20 @@ class MainWindow(QMainWindow):
 
         self._tool_name = "pan"     # currently selected annotation tool
         self._loading_thumbs = False
+        # Full Screen: _fs holds what to put back, and is None outside it. The
+        # timers wait for the window to stop resizing before a view is zoomed.
+        self._fs = None
+        self._fs_pending = []
+        self._fs_settle = QTimer(self)
+        self._fs_restore = QTimer(self)
+        self._fs_toast_timer = QTimer(self)
+        for timer, ms, slot in ((self._fs_settle, 100, self._fs_fit_current),
+                                (self._fs_restore, 100, self._fs_run_restore),
+                                (self._fs_toast_timer, 3000, self._hide_fs_toast)):
+            timer.setSingleShot(True)
+            timer.setInterval(ms)
+            timer.timeout.connect(slot)
+        self._fs_toast = None
         self._recent = self._load_recent()
         self._settings = self._load_settings()
         self._theme = self._settings.get("theme")
@@ -7524,6 +7616,11 @@ class MainWindow(QMainWindow):
         self._build_toolbar()
         self._build_menubar()
         self.setStatusBar(QStatusBar())
+        # Qt drops the shortcuts of actions that live only in a hidden menu bar,
+        # which Full Screen has. Adding them to the window keeps them working.
+        for a in self.findChildren(QAction):
+            if not a.shortcut().isEmpty():
+                self.addAction(a)
         # apply the saved theme explicitly (light is a real theme, not system default)
         self._apply_theme()
         self.on_tab_changed(-1)     # set initial enabled/title state
@@ -7625,12 +7722,19 @@ class MainWindow(QMainWindow):
         """
         try:
             fresh = self._load_settings()
-            if self.isMaximized():
+            fs = self._fs
+            # In Full Screen, remember the window as it was before, never the
+            # screen-sized one.
+            if fs["maximized"] if fs else self.isMaximized():
                 fresh["window_maximized"] = True
             else:
                 fresh["window_maximized"] = False
-                fresh["window_rect"] = [self.x(), self.y(),
-                                        self.width(), self.height()]
+                if fs:
+                    fresh["window_rect"] = [fs["pos"][0], fs["pos"][1],
+                                            fs["geom"].width(), fs["geom"].height()]
+                else:
+                    fresh["window_rect"] = [self.x(), self.y(),
+                                            self.width(), self.height()]
             self._settings["window_maximized"] = fresh["window_maximized"]
             if "window_rect" in fresh:
                 self._settings["window_rect"] = fresh["window_rect"]
@@ -7783,6 +7887,16 @@ class MainWindow(QMainWindow):
         a_fit.setShortcut(QKeySequence("Ctrl+0"))
         a_fit.triggered.connect(self._fit_width)
         viewm.addAction(a_fit)
+        a_fitpage = QAction("Fit Page", self)
+        a_fitpage.setShortcut(QKeySequence("Ctrl+9"))
+        a_fitpage.triggered.connect(self._fit_page)
+        viewm.addAction(a_fitpage)
+        self.fullscreen_act = QAction("Full Screen", self)
+        self.fullscreen_act.setCheckable(True)
+        self.fullscreen_act.setShortcut(QKeySequence("F11"))
+        self.fullscreen_act.setAutoRepeat(False)
+        self.fullscreen_act.toggled.connect(self._toggle_full_screen)
+        viewm.addAction(self.fullscreen_act)
         viewm.addSeparator()
         self.print_tabbar_act = QAction("Show Print in the tab bar", self)
         self.print_tabbar_act.setCheckable(True)
@@ -9772,9 +9886,13 @@ class MainWindow(QMainWindow):
             scroll.setWidget(form)
             lay.addWidget(scroll, 1)
         self.forms_dock.setWidget(container)
+        show = bool(fields) and not self._forms_user_hidden
+        if self._fs is not None:
+            self._fs["panels"][self.forms_dock] = show    # show it on leaving
+            return
         self._loading_forms = True
         try:
-            self.forms_dock.setVisible(bool(fields) and not self._forms_user_hidden)
+            self.forms_dock.setVisible(show)
         finally:
             self._loading_forms = False
 
@@ -9988,7 +10106,7 @@ class MainWindow(QMainWindow):
         self._load_properties()
 
     def _on_props_visibility(self, visible):
-        if not self._props_auto and self.isVisible():
+        if not self._props_auto and self.isVisible() and self._fs is None:
             self._props_user_hidden = not visible
 
     def _on_object_selected(self, view, info):
@@ -9996,7 +10114,7 @@ class MainWindow(QMainWindow):
             return
         self._load_properties(view)
         if (info is not None and not self.props_dock.isVisible()
-                and not self._props_user_hidden):
+                and not self._props_user_hidden and self._fs is None):
             self._props_auto = True
             try:
                 self.props_dock.show()
@@ -10229,7 +10347,7 @@ class MainWindow(QMainWindow):
 
         The View-menu tick is handled by the dock's own toggleViewAction, not here.
         """
-        if not self._loading_forms and self.isVisible():
+        if not self._loading_forms and self.isVisible() and self._fs is None:
             self._forms_user_hidden = not visible
 
     def _make_field_editor(self, fld):
@@ -10746,8 +10864,15 @@ class MainWindow(QMainWindow):
         if not p:
             return
         try:
-            self._doc_state[p] = {"page": view.current_page(),
-                                  "zoom": round(view.zoom, 4)}
+            self._fs_run_restore()      # if Full Screen was only just left
+            page, zoom = view.current_page(), view.zoom
+            st = self._fs["views"].get(view) if self._fs else None
+            if st:
+                # remember the zoom from before Full Screen, not the fitted one
+                page, zoom = view.shown_page(), st["zoom"]
+                if page == st["entry"]:
+                    page = st["page"]
+            self._doc_state[p] = {"page": page, "zoom": round(zoom, 4)}
             # keep the map from growing without bound
             if len(self._doc_state) > 200:
                 for k in list(self._doc_state)[:-200]:
@@ -10823,7 +10948,7 @@ class MainWindow(QMainWindow):
                 continue
             w._print_in_tabbar = self._print_in_tabbar
             w._settings["print_in_tabbar"] = self._print_in_tabbar
-            w.tabbar_print_btn.setVisible(self._print_in_tabbar)
+            w.tabbar_print_btn.setVisible(self._print_in_tabbar and w._fs is None)
             w.print_tabbar_act.blockSignals(True)
             w.print_tabbar_act.setChecked(self._print_in_tabbar)
             w.print_tabbar_act.blockSignals(False)
@@ -11004,6 +11129,11 @@ class MainWindow(QMainWindow):
         self._update_undo_action()
         self._update_reading()
         self._load_properties()
+        if self._fs is not None:
+            if v is None:
+                self._leave_full_screen()       # last tab closed
+            else:
+                self._fs_settle.start()         # a tab not yet fitted
 
     # ---- thumbnails ----
     def _load_thumbnails(self):
@@ -11039,6 +11169,160 @@ class MainWindow(QMainWindow):
         v = self.current_view()
         if v:
             v.fit_width()
+
+    def _fit_page(self):
+        v = self.current_view()
+        if v:
+            v.fit_page()
+
+    # ---- full screen ----
+    def _set_full_screen_tick(self, on):
+        self.fullscreen_act.blockSignals(True)
+        self.fullscreen_act.setChecked(on)
+        self.fullscreen_act.blockSignals(False)
+
+    def _toggle_full_screen(self, on):
+        if on:
+            self._enter_full_screen()
+            self._set_full_screen_tick(self._fs is not None)
+        else:
+            self._leave_full_screen()
+
+    def _enter_full_screen(self):
+        v = self.current_view()
+        if v is None or self._fs is not None:
+            return
+        self._fs_run_restore()          # finish a leave still in progress
+        v._commit_text_editor()
+        v.drop_gestures()
+        bars = [(w, not w.isHidden()) for w in
+                (self.menuBar(), self.toolbar, self.tabs.tabBar(), self.statusBar())]
+        panels = {d: not d.isHidden() for d in self.findChildren(QDockWidget)}
+        self._fs = {"maximized": self.isMaximized(), "pos": (self.x(), self.y()),
+                    "geom": self.geometry(), "normal": self.normalGeometry(),
+                    "bars": bars, "panels": panels, "views": {}}
+        self._fs_capture(v)
+        for w, _was in bars:
+            w.hide()
+        self.tabbar_print_btn.hide()
+        for d in panels:
+            d.hide()
+        self.showFullScreen()
+        v.setFocus()
+        self._show_fs_toast()
+        self._fs_settle.start()
+
+    def _fs_capture(self, view):
+        """Note a view's zoom and position before Full Screen changes them."""
+        self._fs["views"][view] = {
+            "zoom": view.zoom, "page": view.current_page(),
+            "h": view.horizontalScrollBar().value(),
+            "v": view.verticalScrollBar().value(),
+            "entry": None}              # page shown once fitted
+
+    def _fs_fit_current(self):
+        v = self.current_view()
+        if self._fs is None or v is None:
+            return
+        if v not in self._fs["views"]:
+            self._fs_capture(v)
+        st = self._fs["views"][v]
+        if st["entry"] is None:
+            v.drop_gestures()
+            # going full screen can clamp the scroll near the end of a document,
+            # so say which page was wanted instead of reading it back
+            v.show_page(st["page"])
+            v.fit_page()
+            st["entry"] = v.shown_page()
+            v.setFocus()
+
+    def _leave_full_screen(self):
+        fs = self._fs
+        if fs is None:
+            return
+        self._fs_settle.stop()
+        self._hide_fs_toast()
+        v = self.current_view()
+        if v is not None:
+            v._commit_text_editor()
+            v.drop_gestures()
+        # read each view's page BEFORE the window shrinks and moves the scroll
+        plan = []
+        for i in range(self.tabs.count()):
+            view = self.tabs.widget(i)
+            st = fs["views"].get(view)
+            if st:
+                plan.append((view, st, view.shown_page()))
+        # _fs stays set until everything is shown again, so the panels' own
+        # visibility handlers do not mistake this for the reader's choice
+        for w, was in fs["bars"]:
+            w.setVisible(was)
+        self.tabbar_print_btn.setVisible(self._print_in_tabbar)
+        for d, was in fs["panels"].items():
+            d.setVisible(was)
+        self.showNormal()
+        if fs["maximized"]:
+            # set the normal size first, or un-maximizing later gives back the
+            # full screen size
+            self.setGeometry(fs["normal"])
+            self.showMaximized()
+        else:
+            self.setGeometry(fs["geom"])
+        self._fs = None
+        self._set_full_screen_tick(False)
+        self._fs_pending = plan
+        self._fs_restore.start()
+
+    def _fs_run_restore(self):
+        """Put each view's zoom back, once the window has its old size again."""
+        self._fs_restore.stop()
+        plan, self._fs_pending = self._fs_pending, []
+        for view, st, page in plan:
+            if self.tabs.indexOf(view) < 0:
+                continue
+            view.set_zoom(st["zoom"])
+            if st["entry"] is None or page == st["entry"]:
+                view.horizontalScrollBar().setValue(st["h"])
+                view.verticalScrollBar().setValue(st["v"])
+            else:
+                view.show_page(page)    # the reader moved on: stay there
+
+    def _show_fs_toast(self):
+        """The status bar is hidden, so the way out is said on the page."""
+        if self._fs_toast is None:
+            self._fs_toast = QLabel("Press Esc or F11 to leave full screen", self)
+            self._fs_toast.setAttribute(Qt.WA_TransparentForMouseEvents)
+            self._fs_toast.setStyleSheet(
+                "background: rgba(0, 0, 0, 200); color: white;"
+                "border-radius: 8px; padding: 10px 18px; font-size: 14px;")
+        self._fs_toast.adjustSize()
+        self._place_fs_toast()
+        self._fs_toast.show()
+        self._fs_toast.raise_()
+        self._fs_toast_timer.start()
+
+    def _place_fs_toast(self):
+        if self._fs_toast is not None:
+            self._fs_toast.move((self.width() - self._fs_toast.width()) // 2, 32)
+
+    def _hide_fs_toast(self):
+        self._fs_toast_timer.stop()
+        if self._fs_toast is not None:
+            self._fs_toast.hide()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._place_fs_toast()
+        for timer in (self._fs_settle, self._fs_restore):
+            if timer.isActive():
+                timer.start()           # still resizing: wait a little longer
+
+    def keyPressEvent(self, ev):
+        # Esc arrives here only when the view had nothing of its own to cancel
+        if ev.key() == Qt.Key_Escape and self._fs is not None:
+            self._leave_full_screen()
+            return
+        super().keyPressEvent(ev)
 
     # ---- save ----
     def save_file(self):
@@ -11399,6 +11683,7 @@ class MainWindow(QMainWindow):
 
     def _focus_find(self):
         """Focus the Find box (show the toolbar first if it's hidden)."""
+        self._leave_full_screen()       # the Find box needs the toolbar
         if hasattr(self, "toolbar") and not self.toolbar.isVisible():
             self.toolbar.show()
         self.search_box.setFocus()
@@ -11694,6 +11979,7 @@ def _flush_pending_paths():
         return
     paths = list(_pending_paths)
     del _pending_paths[:]
+    win._leave_full_screen()    # first, so nothing is left hidden
     if win.isMinimized():
         win.showNormal()
     win.raise_()

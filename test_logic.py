@@ -508,6 +508,20 @@ check("a metadata block with no timestamp counts as unknown",
           {"id": "p", "meta": {}}, {"id": "q", "meta": {"when": 5.0}}])],
       ["q", "p"])
 
+# ---- view: Fit Page zoom ----
+# Page sizes are as shown, so a rotated or cropped page arrives already turned.
+# The 24 is the margin left around the page.
+check("fit page, portrait page", main.fit_page_zoom(612, 792, 1000, 1000), 976 / 792)
+check("fit page, landscape page", main.fit_page_zoom(792, 612, 1000, 1000), 976 / 792)
+check("fit page, wide window is limited by height",
+      main.fit_page_zoom(612, 792, 2000, 600), 576 / 792)
+check("fit page, tall window is limited by width",
+      main.fit_page_zoom(612, 792, 500, 2000), 476 / 612)
+check("fit page, zero window", main.fit_page_zoom(612, 792, 0, 0), None)
+check("fit page, window smaller than the margin",
+      main.fit_page_zoom(612, 792, 20, 20), None)
+check("fit page, empty page", main.fit_page_zoom(0, 0, 1000, 1000), None)
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))

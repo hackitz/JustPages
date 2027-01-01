@@ -35,25 +35,27 @@ privacy and legal - never swapped. No legal-entity name anywhere.
 > if it is current, nothing important lives only in a chat window. The contract for
 > keeping it that way is in the workspace root `CLAUDE.md` §10.
 
-**Last updated:** 2026-12-28, after 1.0.21.0 went live in the Store. A new chat starts with `START-HERE-NEW-CHAT 2026-12-28.md` in this folder.
+**Last updated:** 2026-12-29, after Fit Page and Full Screen were written (source only). A new chat starts with `START-HERE-NEW-CHAT 2026-12-28.md` in this folder.
 
 ---
 
 ## Current state
 
-**As of 2026-12-28:**
+**As of 2026-12-29:**
 - **1.0.21.0 (crash recovery) is LIVE in the Microsoft Store** (submission 25, confirmed by
   Kev on 2026-12-28). Built, tested by Kev, committed, tagged `v1.0.21.0` and pushed.
 - Nothing is in review.
 - 1.0.20.0 was built and never submitted.
-- Source equals 1.0.21.0.
+- Source is ahead of 1.0.21.0: Fit Page and Full Screen, **not tested by Kev**. Version number
+  unchanged.
 
 The older status text that sat here (September, 1.0.2.0 to 1.0.9.0) was removed on 2026-12-28
 because it misled new chats. It is in git history, and the session log below is untouched.
 
 ## Next up
 
-Kev commits the docs (commands in `GIT-PENDING.md`, laptop).
+Kev tests Fit Page and Full Screen by hand (list in `SUMMARY.md`), then commits (commands in
+`GIT-PENDING.md`, laptop).
 
 **Feature order, decided by Kev on 2026-12-28:**
 
@@ -97,6 +99,19 @@ section 6).
 ## Session log
 
 Newest first. Append only — never delete or rewrite an entry.
+
+### 2026-12-29 — Fit Page and Full Screen: source only, not tested by Kev
+
+Written in `main.py`, with `fit_page_zoom` cases added to `test_logic.py` and both features added
+to `README.md`. **Nothing was run:** no tests, no app, no build. Version number unchanged.
+
+- Fit Page: View menu, Ctrl+9. Does not re-fit on window resize.
+- Full Screen: View menu, F11. Esc leaves once there is nothing else for Esc to cancel. Page Up /
+  Page Down move a whole page only in Full Screen. What to restore is held in `MainWindow._fs`.
+- Shortcuts survive the hidden menu bar because every action with one is also added to the window.
+
+Also: **Store submission 26 is live as of 2026-12-29.** It was a wording change to the listing for
+crash recovery, still app version 1.0.21.0. The OneDrive backup box is still ticked.
 
 ### 2026-12-28 — 1.0.21.0 is LIVE
 

@@ -19,7 +19,8 @@ Requires Python 3.10+.
 
 - **Tabs** — each Open lands in its own tab with independent zoom, search, and undo
 - Open a PDF; continuous vertical scroll of all pages
-- Zoom in/out (buttons or Ctrl + mouse wheel), Fit Width
+- Zoom in/out (buttons or Ctrl + mouse wheel), Fit Width (Ctrl+0), Fit Page (Ctrl+9)
+- **Full Screen** (F11; Esc or F11 to leave) — hides the menus, bars and panels and shows the page at Fit Page; Page Up / Page Down move one whole page
 - Page thumbnails sidebar — click to jump to a page
 - Text search with Next / Prev
 - **Annotation tools** (mutually exclusive; pick one, or **Pan** to scroll):

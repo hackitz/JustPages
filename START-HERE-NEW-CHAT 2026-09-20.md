@@ -1,3 +1,5 @@
+> **SUPERSEDED. Read `START-HERE-NEW-CHAT 2026-12-28.md` instead.** Kept for history.
+
 # JustPages for Windows: start here (new chat, written 2026-09-20)
 
 You are picking up a project you know nothing about. Read this file first, then `CLAUDE.md`
