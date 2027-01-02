@@ -522,6 +522,64 @@ check("fit page, window smaller than the margin",
       main.fit_page_zoom(612, 792, 20, 20), None)
 check("fit page, empty page", main.fit_page_zoom(0, 0, 1000, 1000), None)
 
+# ---- shortcuts to synced folders ----
+# Every path and name here is made up.
+_nc = (b"[Accounts]\n"
+       b"0\\url=https://cloud.example.com\n"
+       b"0\\dav_user=sam\n"
+       b"0\\Folders\\1\\localPath=C:/Users/Sam/Nextcloud/\n"
+       b"0\\Folders\\1\\journalPath=.sync_abc.db\n"
+       b"1\\Folders\\2\\localPath=D:\\\\Work\\\\Cloud\r\n")
+check("nextcloud, two folders and nothing else from the file",
+      main.parse_nextcloud_folders(_nc.splitlines(True)),
+      ["C:/Users/Sam/Nextcloud/", "D:\\Work\\Cloud"])
+check("nextcloud, forward slashes",
+      main.parse_nextcloud_folders([b"0\\Folders\\1\\localPath=C:/Cloud/Plans/"]),
+      ["C:/Cloud/Plans/"])
+check("nextcloud, accented letters as UTF-8",
+      main.parse_nextcloud_folders(
+          ["0\\Folders\\1\\localPath=C:/Users/Ren\u00e9/Nextcloud/".encode("utf-8")]),
+      ["C:/Users/Ren\u00e9/Nextcloud/"])
+check("nextcloud, accented letters as older Qt escapes",
+      main.parse_nextcloud_folders(
+          [b"0\\Folders\\1\\localPath=C:/Users/Ren\\xe9/Nextcloud/"]),
+      ["C:/Users/Ren\u00e9/Nextcloud/"])
+check("nextcloud, quoted value",
+      main.parse_nextcloud_folders([b'0\\Folders\\1\\localPath="C:/Plans, 2026/"']),
+      ["C:/Plans, 2026/"])
+check("nextcloud, an escaped backslash before an x is not a letter code",
+      main.parse_nextcloud_folders([b"0\\Folders\\1\\localPath=C:\\\\xeno"]),
+      ["C:\\xeno"])
+check("nextcloud, empty file", main.parse_nextcloud_folders([]), [])
+check("nextcloud, broken file",
+      main.parse_nextcloud_folders(
+          [b"\x00\xff\xfe\n", b"[Acc", b"localPath", b"localPath=\n",
+           b"0\\localPath=C:/a\x00b\n", b"===\n"]), [])
+
+check("folders, duplicates by case or trailing slash",
+      main.label_folders([("OneDrive", "C:\\Users\\Sam\\OneDrive"),
+                          ("OneDrive", "c:\\users\\sam\\onedrive"),
+                          ("OneDrive", "C:/Users/Sam/OneDrive/")]),
+      [("OneDrive", "C:\\Users\\Sam\\OneDrive")])
+check("folders, same label gets the folder's own name",
+      main.label_folders([("Nextcloud", "C:\\Cloud\\Home"),
+                          ("Nextcloud", "D:\\Cloud\\Work"),
+                          ("OneDrive", "C:\\OneDrive")]),
+      [("Nextcloud (Home)", "C:\\Cloud\\Home"),
+       ("Nextcloud (Work)", "D:\\Cloud\\Work"),
+       ("OneDrive", "C:\\OneDrive")])
+check("folders, same label and same name get the full path",
+      main.label_folders([("Plans", "C:\\A\\Plans"), ("Plans", "C:\\B\\Plans")]),
+      [("Plans (C:\\A\\Plans)", "C:\\A\\Plans"),
+       ("Plans (C:\\B\\Plans)", "C:\\B\\Plans")])
+check("folders, the top of a drive is named by its path",
+      main.folder_name("G:\\"), "G:\\")
+check("folders, none", main.label_folders([]), [])
+_here = os.path.dirname(os.path.abspath(__file__))
+check("a folder that is gone is left out",
+      main.folders_present([_here, os.path.join(_here, "no-such-folder-here")]) == [_here],
+      True)
+
 print()
 if _fails:
     print("%d FAILED: %s" % (len(_fails), ", ".join(_fails)))

@@ -35,36 +35,39 @@ privacy and legal - never swapped. No legal-entity name anywhere.
 > if it is current, nothing important lives only in a chat window. The contract for
 > keeping it that way is in the workspace root `CLAUDE.md` §10.
 
-**Last updated:** 2026-12-29, after Fit Page and Full Screen were written (source only). A new chat starts with `START-HERE-NEW-CHAT 2026-12-28.md` in this folder.
+**Last updated:** 2027-01-02, after the synced folder shortcuts were written (source only). A new chat starts with `START-HERE-NEW-CHAT 2026-12-28.md` in this folder.
 
 ---
 
 ## Current state
 
-**As of 2026-12-29:**
+**As of 2027-01-02:**
 - **1.0.21.0 (crash recovery) is LIVE in the Microsoft Store** (submission 25, confirmed by
   Kev on 2026-12-28). Built, tested by Kev, committed, tagged `v1.0.21.0` and pushed.
 - Nothing is in review.
 - 1.0.20.0 was built and never submitted.
-- Source is ahead of 1.0.21.0: Fit Page and Full Screen, **not tested by Kev**. Version number
-  unchanged.
+- Source is ahead of 1.0.21.0, version number unchanged:
+  - Fit Page and Full Screen: tested by Kev from source on 2027-01-02, all passed.
+  - Synced folder shortcuts (File > Open From, Save To): source only, **not tested by Kev**.
 
 The older status text that sat here (September, 1.0.2.0 to 1.0.9.0) was removed on 2026-12-28
 because it misled new chats. It is in git history, and the session log below is untouched.
 
 ## Next up
 
-Kev tests Fit Page and Full Screen by hand (list in `SUMMARY.md`), then commits (commands in
-`GIT-PENDING.md`, laptop).
+Kev tests the synced folder shortcuts by hand (list in `SUMMARY.md`), then commits (commands in
+`GIT-PENDING.md`, laptop). Fit Page and Full Screen may not be committed yet either.
 
-**Feature order, decided by Kev on 2026-12-28:**
+**Feature order, decided by Kev on 2026-12-31** (replaces the 2026-12-28 order):
 
-- **(a) Next release:** Fit Page, Full Screen, and shortcuts to synced cloud folders
-  (Nextcloud, Google Drive, OneDrive).
-- **(b) After that:** built-in Nextcloud / WebDAV open and save. Off until the user sets it up.
+- **(a) Next release:** Fit Page, Full Screen, and synced folder shortcuts (Nextcloud, Google
+  Drive, OneDrive).
+- **(b) Big sheets:** draw only the pages on screen instead of every page.
+- **(c) Drawing layers:** turning them on and off.
+- **(d) Built-in Nextcloud / WebDAV** open and save. Off until the user sets it up.
   Files go straight to the user's own server, never through HackitzLabs. **The privacy page must
   change before it ships**, because it says the app goes online only for licence activation.
-- **(c) Later, maybe:** built-in Google Drive.
+- **(e) Later, maybe:** built-in Google Drive.
 
 Also still on the list: Takeoff Increments 4 and 5.
 
@@ -99,6 +102,25 @@ section 6).
 ## Session log
 
 Newest first. Append only — never delete or rewrite an entry.
+
+### 2027-01-02 — Synced folder shortcuts: source only, not tested by Kev
+
+**Fit Page and Full Screen were tested by Kev from source on 2027-01-02, and all passed.** They
+were not changed today.
+
+- **Changed:** two File submenus, Open From and Save To, listing the Nextcloud, Google Drive and
+  OneDrive folders on this PC plus folders the reader adds. The list is rebuilt each time a submenu
+  opens. Only added folders are saved (`added_folders` in `settings.json`), merged into the file on
+  disk and copied to every open window. No network calls. From `nextcloud.cfg` only the
+  `localPath` values are decoded or kept.
+- **Files:** `main.py`: `parse_nextcloud_folders`, `label_folders`, `folders_present`,
+  `find_shortcut_folders`, `MainWindow._build_folder_menu` and the methods after it, and a
+  `start_dir` argument on `open_file` and `save_file_as`. Also `test_logic.py`, `README.md`,
+  `.gitignore` and the start file.
+- **Unverified:** everything except that both Python files parse. No tests, app or build were run.
+  Google Drive detection assumes Windows reports its drive as a local disk, not a network drive.
+
+Kev decided a new feature order on 2026-12-31 (see "Next up").
 
 ### 2026-12-29 — Fit Page and Full Screen: source only, not tested by Kev
 
@@ -735,14 +757,13 @@ is free software, which is a gap in the AGPL paperwork, not in the licence itsel
 - **The version bump edits `main.py` on the desktop, where Kev has no git.** It reaches the laptop
   by Nextcloud and must be committed from there. A lost version bump is a confusing bug later.
 
-**Nextcloud on the desktop (`hackitz-alien`) — settled, do not re-investigate:**
-- The client syncs **`D:\Kevin\Nextcloud`**. **`D:\Nextcloud` is a Junction pointing at it**
-  (confirmed by `Get-Item`). Both paths reach the same files. That junction is exactly what lets
-  `D:\Nextcloud\0-Apps i'm working on\...` work identically on the laptop and the desktop.
-- The client's settings screen shows the real target, `D:\Kevin\Nextcloud`, which reads as wrong
-  and nearly triggered a remove-and-re-add of the sync connection. **Nothing is misconfigured.**
-  Removing a sync connection on this volume of data means a full re-scan and invites conflict
-  copies. Do not do it.
+**Nextcloud folders - settled 2027-01-01 (replaces the older note about a junction):**
+- On BOTH computers the client syncs the whole account to the real folder `D:\Nextcloud`.
+  There are no junctions any more, and virtual files are OFF, so every file is a full local copy.
+- The laptop is `hackitz-alien` and the desktop is `hackitz-desktop`.
+- Not synced, on purpose: `.git`, `.gradle`, `build`, `.cxx`, `.kotlin`, `node_modules`, `obj`.
+  Git runs on the laptop only. Kopia backs up both computers to the NAS.
+- Wait for the green tick before switching computers.
 - The client has no way to edit a sync connection's local folder; remove-and-re-add is the only
   route. Correct, and another reason not to go near it without cause.
 - **The desktop runs Nextcloud in Virtual Files (files-on-demand) mode.** Files can sit as

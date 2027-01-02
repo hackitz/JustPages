@@ -42,6 +42,7 @@ Requires Python 3.10+.
 - **Drag-to-reorder** pages in the thumbnail sidebar
 - **Open non-PDF files** — images (PNG/JPG/…), ebooks/XPS/CBZ/FB2/SVG, and text (.txt/.md/.csv/…) open converted to PDF; use **Save As** to keep them as a `.pdf`
 - **Recent files** — File → Open Recent (persisted between runs)
+- **Synced folder shortcuts** — File → Open From / Save To start the usual Open and Save As windows in your Nextcloud, Google Drive or OneDrive folder. Use Add a Folder… for any other folder. JustPages only looks for folders already on this PC; it does not sign in or go online
 - **Theme** — View → Theme → Light / Dark / Follow System; remembered between runs, and "Follow System" tracks your OS light/dark setting live
 - **Make Searchable (OCR)** — Tools menu; adds a searchable text layer to scanned PDFs (needs Tesseract installed)
 - Save / Save As, with an unsaved-changes prompt on close

@@ -34,6 +34,7 @@ import math
 import json
 import csv
 import shutil
+import threading
 import time
 import hmac
 import hashlib
@@ -48,7 +49,7 @@ import fitz  # PyMuPDF
 from PySide6.QtCore import (
     Qt, QRectF, QPointF, QLineF, Signal, QStandardPaths, QObject, QThread,
     QSettings, QUrl, QTimer, QPoint, QBuffer, QByteArray, QIODevice, QEvent,
-    QDate, QLocale, QRect, QRunnable, QThreadPool
+    QDate, QLocale, QRect, QRunnable, QThreadPool, QDir, QStorageInfo
 )
 from PySide6.QtGui import (
     QAction, QActionGroup, QPixmap, QImage, QPainter, QColor, QKeySequence, QIcon,
@@ -70,7 +71,7 @@ from PySide6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 APP_TITLE = "JustPages — PDF Reader and Editor"
-APP_VERSION = "1.0.21"   # kept in sync with AppxManifest.xml by build-msix.ps1
+APP_VERSION = "1.0.22"   # kept in sync with AppxManifest.xml by build-msix.ps1
 # Where the Corresponding Source for THIS build is published. The AGPL requires
 # that anyone who receives the program can get the matching source, so this must
 # point at a public repository holding the tag for the shipped version.
@@ -7438,6 +7439,144 @@ class PageView(QGraphicsView):
 _open_windows = []
 
 
+# ---------------------------------------------------------------------------
+# Shortcuts to synced folders (File > Open From, File > Save To)
+# ---------------------------------------------------------------------------
+# Read only, this computer only: nothing here signs in or goes online. It only
+# finds folders that a sync program already keeps on this PC.
+
+def _ini_unescape(text):
+    """Undo the escaping Qt uses for values in its .ini style files."""
+    def one(m):
+        if m.group(1):
+            return chr(int(m.group(1), 16) & 0xFFFF)
+        return m.group(2) or ""             # a bare quote only wraps the value
+    text = re.sub(r'\\x([0-9A-Fa-f]+)|\\(["\\])|"', one, text)
+    # characters beyond U+FFFF are written as two halves
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+def parse_nextcloud_folders(lines):
+    """The synced folders named in nextcloud.cfg, given its lines as bytes.
+
+    Only "localPath" values are decoded. The same file holds server and account
+    names, so every other line is passed over and nothing else is ever returned.
+    """
+    out = []
+    for raw in lines:
+        key, eq, value = raw.partition(b"=")
+        if not eq or key.strip().split(b"\\")[-1] != b"localPath":
+            continue
+        try:
+            text = value.decode("utf-8")
+        except UnicodeDecodeError:
+            text = value.decode("latin-1")
+        path = _ini_unescape(text.strip())
+        if path and min(path) >= " ":       # control characters: a broken line
+            out.append(path)
+    return out
+
+
+def folder_key(path):
+    """Equal for two spellings of one folder: case, slashes, trailing slash."""
+    return os.path.normcase(os.path.normpath(path)).rstrip("\\/")
+
+
+def folder_name(path):
+    """A folder's own name, or the whole path for the top of a drive."""
+    path = os.path.normpath(path)
+    return os.path.basename(path) or path
+
+
+def label_folders(pairs):
+    """(label, path) pairs for the menu: duplicates dropped, labels told apart.
+
+    The first spelling of a folder wins. Folders sharing a label get their own
+    name added, and the full path if even that does not tell them apart.
+    """
+    seen, rows = set(), []
+    for label, path in pairs:
+        key = folder_key(path)
+        if key not in seen:
+            seen.add(key)
+            rows.append((label, os.path.normpath(path)))
+    labels = [label for label, _path in rows]
+    for extra in (folder_name, lambda path: path):
+        low = [label.casefold() for label in labels]
+        labels = ["%s (%s)" % (base, extra(path)) if low.count(low[i]) > 1
+                  else labels[i]
+                  for i, (base, path) in enumerate(rows)]
+    return [(label, path) for label, (_base, path) in zip(labels, rows)]
+
+
+def folders_present(paths, timeout=1.5):
+    """The paths that are folders right now, in the order given.
+
+    Windows can take many seconds to give up on a disconnected network drive,
+    so each path is looked at on its own thread and one that has not answered in
+    time counts as missing. The menu must open whatever state a drive is in.
+    """
+    found = set()
+
+    def look(path):
+        try:
+            if os.path.isdir(path):
+                found.add(path)
+        except Exception:
+            pass
+
+    threads = [threading.Thread(target=look, args=(p,), daemon=True)
+               for p in paths]
+    for t in threads:
+        t.start()
+    deadline = time.monotonic() + timeout
+    for t in threads:
+        t.join(max(0.0, deadline - time.monotonic()))
+    return [p for p in paths if p in found]
+
+
+def _nextcloud_candidates():
+    try:
+        cfg = os.path.join(os.environ["APPDATA"], "Nextcloud", "nextcloud.cfg")
+        with open(cfg, "rb") as f:
+            return parse_nextcloud_folders(f)
+    except Exception:
+        return []               # not installed, or not readable
+
+
+def _google_drive_candidates():
+    out = []
+    try:
+        kernel32 = ctypes.WinDLL("kernel32")
+        for d in QDir.drives():
+            root = d.absoluteFilePath()
+            # Google Drive appears as a local disk. Passing over missing (1),
+            # network (4) and CD (5) drives avoids waiting on one that is
+            # disconnected.
+            if kernel32.GetDriveTypeW(
+                    ctypes.c_wchar_p(root.replace("/", "\\"))) in (1, 4, 5):
+                continue
+            info = QStorageInfo(root)
+            if info.isReady() and info.name().strip().casefold() == "google drive":
+                out.append(os.path.join(root, "My Drive"))
+    except Exception:
+        pass
+    out.append(os.path.join(os.path.expanduser("~"), "My Drive"))
+    return out
+
+
+def find_shortcut_folders(added):
+    """(label, path) for every synced folder on this PC, then the reader's own."""
+    pairs = [("Nextcloud", p) for p in _nextcloud_candidates()]
+    pairs += [("Google Drive", p) for p in _google_drive_candidates()]
+    pairs += [("OneDrive", os.environ.get(name, "")) for name in
+              ("OneDriveConsumer", "OneDriveCommercial", "OneDrive")]
+    pairs += [(folder_name(p), p) for p in added]
+    pairs = [(label, p) for label, p in pairs if os.path.isabs(p)]
+    present = set(folders_present([p for _label, p in pairs]))
+    return label_folders([(label, p) for label, p in pairs if p in present])
+
+
 # A selection only counts as a phone number or an email address when that is ALL
 # it is. A paragraph that happens to contain a number is ambiguous - we would be
 # guessing which part the reader meant - so it gets no Call entry.
@@ -7759,6 +7898,105 @@ class MainWindow(QMainWindow):
             self.move(rect[0], rect[1])
         return bool(self._settings.get("window_maximized"))
 
+    # ---- shortcuts to synced folders ----
+    def _build_folder_menu(self, title, slot):
+        """A File submenu listing the synced folders. `slot` gets the folder.
+
+        Filled in each time it opens, never at startup.
+        """
+        menu = QMenu(title, self)
+        menu.setToolTipsVisible(True)
+        remove = QMenu("Remove a Folder", menu)
+        remove.setToolTipsVisible(True)
+        add = QAction("Add a Folder…", self)
+        add.triggered.connect(lambda: self._add_shortcut_folder())
+        menu.addAction(add)
+        menu.aboutToShow.connect(
+            lambda: self._fill_folder_menu(menu, add, remove, slot))
+        return menu
+
+    def _fill_folder_menu(self, menu, add, remove, slot):
+        added = self._added_folders()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            folders = find_shortcut_folders(added)
+        except Exception:
+            folders = []
+        finally:
+            QApplication.restoreOverrideCursor()
+        menu.clear()
+        for label, path in folders:
+            a = menu.addAction(label.replace("&", "&&"))
+            a.setToolTip(path)
+            a.triggered.connect(
+                lambda checked=False, p=path: self._use_shortcut_folder(p, slot))
+        if not folders:
+            menu.addAction("No synced folders found").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction(add)
+        # Lists every added folder, even one missing right now, or it could
+        # never be taken off the list.
+        remove.clear()
+        for label, path in label_folders([(folder_name(p), p) for p in added]):
+            a = remove.addAction(label.replace("&", "&&"))
+            a.setToolTip(path)
+            a.triggered.connect(
+                lambda checked=False, p=path: self._remove_shortcut_folder(p))
+        remove.menuAction().setEnabled(bool(added))
+        menu.addMenu(remove)
+
+    def _use_shortcut_folder(self, path, slot):
+        if not folders_present([path]):
+            QMessageBox.information(
+                self, "Folder not found",
+                f"JustPages can't find this folder now:\n{path}")
+            return
+        slot(path)
+
+    def _added_folders(self):
+        saved = self._settings.get("added_folders")
+        if not isinstance(saved, list):
+            return []
+        return [p for p in saved if isinstance(p, str) and p]
+
+    def _set_added_folders(self, folders):
+        """Save the reader's list and give every open window the same one.
+
+        Merged into the file on disk, like _save_window_geometry, so another
+        window's settings are not undone.
+        """
+        for w in _open_windows:
+            w._settings["added_folders"] = list(folders)
+        self._settings["added_folders"] = list(folders)
+        try:
+            fresh = self._load_settings()
+            fresh["added_folders"] = list(folders)
+            with open(self._settings_path(), "w", encoding="utf-8") as f:
+                json.dump(fresh, f)
+        except Exception:
+            pass
+
+    def _add_shortcut_folder(self):
+        path = QFileDialog.getExistingDirectory(self, "Add a Folder", "")
+        if not path:
+            return
+        path = os.path.normpath(path)
+        added = self._added_folders()
+        listed = added + [p for _label, p in find_shortcut_folders(added)]
+        if folder_key(path) in {folder_key(p) for p in listed}:
+            self.statusBar().showMessage("That folder is already in the list.", 4000)
+            return
+        self._set_added_folders(added + [path])
+        self.statusBar().showMessage(
+            "Added to Open From and Save To: %s" % folder_name(path), 4000)
+
+    def _remove_shortcut_folder(self, path):
+        key = folder_key(path)
+        self._set_added_folders(
+            [p for p in self._added_folders() if folder_key(p) != key])
+        self.statusBar().showMessage(
+            "Removed from the list. The folder itself was not changed.", 4000)
+
     # ---- menubar / view ----
     def _build_menubar(self):
         mb = self.menuBar()
@@ -7768,6 +8006,9 @@ class MainWindow(QMainWindow):
         a_open.setShortcut(QKeySequence("Ctrl+O"))
         a_open.triggered.connect(lambda: self.open_file())
         filem.addAction(a_open)
+        self.open_from_menu = self._build_folder_menu(
+            "Open From", lambda folder: self.open_file(start_dir=folder))
+        filem.addMenu(self.open_from_menu)
         self.recent_menu = filem.addMenu("Open Recent")
         self._refresh_recent_menu()
         a_combine = QAction("Combine Files…", self)
@@ -7780,8 +8021,11 @@ class MainWindow(QMainWindow):
         filem.addAction(a_save)
         a_saveas = QAction("Save As…", self)
         a_saveas.setShortcut(QKeySequence("Ctrl+Shift+S"))
-        a_saveas.triggered.connect(self.save_file_as)
+        a_saveas.triggered.connect(lambda: self.save_file_as())
         filem.addAction(a_saveas)
+        self.save_to_menu = self._build_folder_menu(
+            "Save To", lambda folder: self.save_file_as(start_dir=folder))
+        filem.addMenu(self.save_to_menu)
         copym = filem.addMenu("Save a Copy")
         for label, slot in [
             ("Final Copy (make changes permanent)…", self.save_final_copy),
@@ -10592,10 +10836,10 @@ class MainWindow(QMainWindow):
         "Text (*.txt *.md *.markdown *.log *.csv *.py *.json);;"
         "All files (*)")
 
-    def open_file(self, path=None, force_here=False):
+    def open_file(self, path=None, force_here=False, start_dir=""):
         if not path:
             path, _ = QFileDialog.getOpenFileName(
-                self, "Open file", "", self._OPEN_FILTER)
+                self, "Open file", start_dir, self._OPEN_FILTER)
         if not path:
             return
         # A new window is used when the reader asked for one (the File-menu
@@ -11120,6 +11364,8 @@ class MainWindow(QMainWindow):
         # the tab-bar Print button is pointless with nothing open
         if hasattr(self, "tabbar_print_btn"):
             self.tabbar_print_btn.setEnabled(self.tabs.count() > 0)
+        if hasattr(self, "save_to_menu"):
+            self.save_to_menu.menuAction().setEnabled(self.tabs.count() > 0)
         v = self.current_view()
         if v is not None:
             self.setWindowTitle(f"JustPages — {self.tabs.tabText(self.tabs.currentIndex())}")
@@ -11367,7 +11613,7 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Save failed", str(e))
 
-    def save_file_as(self):
+    def save_file_as(self, start_dir=""):
         v = self.current_view()
         if not v or not v.doc.doc:
             return
@@ -11378,6 +11624,8 @@ class MainWindow(QMainWindow):
             # A recovered never-saved document: offer the name it had before
             # the crash rather than an empty box.
             default = os.path.splitext(v.doc.recovered_title)[0] + ".pdf"
+        if start_dir:
+            default = os.path.join(start_dir, os.path.basename(default))
         path, chosen = QFileDialog.getSaveFileName(
             self, "Save As", default, ";;".join(self._SAVE_AS_FILTERS))
         if not path:

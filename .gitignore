@@ -53,6 +53,7 @@ check_takeoff.py
 check_recovery.py
 _recovery_protected.pdf
 takeoff-stress.pdf
+philippine-house.pdf
 # outputs produced while testing the export and the copy warnings
 *_takeoff.csv
 *_final.pdf
